@@ -444,6 +444,32 @@
     "type": 1
   },
   {
+    "options": [
+      {
+        "type": 1,
+        "name": "setup",
+        "description": "Deploy native Discord AutoMod rules in this server",
+        "options": []
+      },
+      {
+        "type": 1,
+        "name": "status",
+        "description": "View active Discord AutoMod rules in this server",
+        "options": []
+      },
+      {
+        "type": 1,
+        "name": "badge",
+        "description": "Check or sync 100 AutoMod rules across servers for badge",
+        "options": []
+      }
+    ],
+    "name": "automod",
+    "description": "Configure native Discord AutoMod rules and badge status",
+    "dm_permission": false,
+    "type": 1
+  },
+  {
     "name": "Rize: Security Check",
     "type": 2,
     "dm_permission": false

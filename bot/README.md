@@ -79,6 +79,10 @@ Server 01 — 0423 Online Members / 1,204 Total Members
 
 ## Badges
 
+- **Uses AutoMod Badge** — Discord automatically awards this badge on the bot's user profile when Rize maintains at least 100 active AutoMod rules across servers.
+  - Run `/automod setup` in any server to deploy all 9 edge rules (anti-invites, anti-phishing, anti-malware, IP loggers, webhooks, raid triggers, mention limit, spam filter, and profanity).
+  - Run `/automod badge` or `npm run automod:badge` to auto-deploy rules across all connected servers until 100+ rules are active.
+  - Discord automatically displays the **Uses AutoMod** badge on Rize's profile within 24 hours once 100 rules are reached.
 - **Slash Commands badge** — automatic once the bot has global slash commands and enough usage. Nothing to do.
 - **Verified Bot** — once you're in 75+ servers, go to the dev portal → App Verification. Needs ID verification and the privileged intents justified (we use members, presence and message content for the anti modules and status).
 - **Support Server** — dev portal → General Information, link a public support server once verified.

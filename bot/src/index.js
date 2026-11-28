@@ -24,6 +24,8 @@ function createClient() {
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildWebhooks,
       GatewayIntentBits.GuildPresences,
+      GatewayIntentBits.AutoModerationConfiguration,
+      GatewayIntentBits.AutoModerationExecution,
     ],
     partials: [Partials.Message, Partials.Channel, Partials.GuildMember],
   });

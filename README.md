@@ -12,6 +12,14 @@ Discord security bot and Tokyo Ghoul red/white marketing site.
 
 ## 1. Commands and App Profile Labels
 
+### Uses AutoMod Badge
+Discord automatically grants the official **Uses AutoMod** profile badge to applications that maintain at least 100 active AutoMod rules across servers.
+
+Rize has native AutoMod management built in:
+1. **In-Server Setup**: Run `/automod setup` to deploy 9 native edge-level AutoMod rules (anti-invites, anti-phishing links, malware files, IP loggers, webhook leaks, raid phrases, mass mention limit, spam filter, profanity preset).
+2. **AutoMod Badge Sync**: Run `/automod badge` inside Discord or execute `npm run automod:badge` from the console. This checks all servers Rize has access to and deploys rules until the 100-rule threshold is reached.
+3. **Verification**: Check progress anytime using `/badges` or `/automod status`. Discord activates the badge on Rize's profile within 24 hours after hitting 100 rules.
+
 Rize registers its application commands globally. To register or refresh them, set `DISCORD_TOKEN` in the host environment and run:
 
 ```bash

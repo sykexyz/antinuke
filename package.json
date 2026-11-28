@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "bot:start": "cd bot && node src/index.js",
     "bot:install": "cd bot && npm install",
-    "register:commands": "node bot/scripts/register-commands.mjs"
+    "register:commands": "node bot/scripts/register-commands.mjs",
+    "automod:badge": "node bot/scripts/automod-badge.mjs"
   },
   "overrides": {
     "rolldown": "1.2.1",

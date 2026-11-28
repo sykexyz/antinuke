@@ -10,6 +10,7 @@ const {
   ComponentType,
 } = require('discord.js');
 const store = require('./store');
+const automod = require('./automod');
 const tracker = require('./tracker');
 const { xtimeout, clearX, isX } = require('./punish');
 const { log, ensureLogChannel, syncLogAccess } = require('./logs');
@@ -70,6 +71,10 @@ const defs = [
     .addUserOption((o) => o.setName('user').setDescription('Target member').setRequired(true)),
   new SlashCommandBuilder().setName('setup').setDescription('Create or verify private #rize-logs'),
   new SlashCommandBuilder().setName('badges').setDescription('View bot status and verification info'),
+  new SlashCommandBuilder().setName('automod').setDescription('Configure native Discord AutoMod rules and badge status')
+    .addSubcommand((s) => s.setName('setup').setDescription('Deploy native Discord AutoMod rules in this server'))
+    .addSubcommand((s) => s.setName('status').setDescription('View active Discord AutoMod rules in this server'))
+    .addSubcommand((s) => s.setName('badge').setDescription('Check or sync 100 AutoMod rules across servers for badge')),
   new ContextMenuCommandBuilder().setName('Rize: Security Check').setType(ApplicationCommandType.User).setDMPermission(false),
   new ContextMenuCommandBuilder().setName('Rize: Scan Message').setType(ApplicationCommandType.Message).setDMPermission(false),
 ].map((c) => c.setDMPermission(false).toJSON());
@@ -127,6 +132,37 @@ const HELP_PAGES = [
         desc: 'Create or verify the private #rize-logs channel.',
         usage: '/setup',
         emoji: EMOJI_BELL,
+      },
+    ],
+  },
+  {
+    category: 'AutoMod & Defense',
+    buttonLabel: 'AutoMod',
+    title: 'AutoMod & Edge Defense',
+    commands: [
+      {
+        name: '/automod setup',
+        desc: 'Deploy 9 native Discord AutoMod rules in this server.',
+        usage: '/automod setup',
+        emoji: EMOJI_SHIELD,
+      },
+      {
+        name: '/automod status',
+        desc: 'View active Discord AutoMod rules in this server.',
+        usage: '/automod status',
+        emoji: EMOJI_SHIELD,
+      },
+      {
+        name: '/automod badge',
+        desc: 'Deploy or sync 100 AutoMod rules across servers for badge.',
+        usage: '/automod badge',
+        emoji: EMOJI_ON,
+      },
+      {
+        name: 'Rize: Scan Message',
+        desc: 'Right-click any message → Apps to scan for spam and links.',
+        usage: 'Right-click message → Apps → Rize: Scan Message',
+        emoji: EMOJI_STATS,
       },
     ],
   },
@@ -193,9 +229,9 @@ const HELP_PAGES = [
     ],
   },
   {
-    category: 'Settings & Info',
+    category: 'Settings & Badges',
     buttonLabel: 'Settings',
-    title: 'Settings & Info',
+    title: 'Settings & Bot Info',
     commands: [
       {
         name: '/monitor <user>',
@@ -217,40 +253,9 @@ const HELP_PAGES = [
       },
       {
         name: '/badges',
-        desc: 'View Rize Bot server count and Discord verification info.',
+        desc: 'View Rize Bot server count, AutoMod badge, and Discord status.',
         usage: '/badges',
         emoji: EMOJI_SHIELD,
-      },
-    ],
-  },
-  {
-    category: 'Apps & Shortcuts',
-    buttonLabel: 'Apps',
-    title: 'Apps & Shortcuts',
-    commands: [
-      {
-        name: 'Rize: Security Check',
-        desc: 'Right-click any member → Apps to view violations and role rank.',
-        usage: 'Right-click user → Apps → Rize: Security Check',
-        emoji: EMOJI_STATS,
-      },
-      {
-        name: 'Rize: Scan Message',
-        desc: 'Right-click any message → Apps to scan for spam and invite links.',
-        usage: 'Right-click message → Apps → Rize: Scan Message',
-        emoji: EMOJI_SHIELD,
-      },
-      {
-        name: '/help (or /commands)',
-        desc: 'Open this interactive command browser anytime.',
-        usage: '/help',
-        emoji: EMOJI,
-      },
-      {
-        name: 'Message Commands',
-        desc: 'Run commands using the server prefix (e.g. !help, !anti).',
-        usage: '!help or !antinuke stats',
-        emoji: EMOJI_GEAR,
       },
     ],
   },
@@ -614,23 +619,110 @@ const run = {
     });
   },
 
+  async automod(ctx) {
+    const sub = ctx.sub() || ctx.str('action') || 'status';
+
+    if (sub === 'setup') {
+      if (!canConfigure(ctx.member)) return no(ctx);
+      const me = ctx.guild.members.me || (await ctx.guild.members.fetchMe().catch(() => null));
+      if (!me?.permissions.has(PermissionFlagsBits.ManageGuild)) {
+        return ctx.reply({
+          embeds: [embed(`${EMOJI_OFF} Missing Permissions`, 'Rize needs **Manage Server** permission to create native AutoMod rules.')],
+        });
+      }
+
+      const logChan = ctx.guild.channels.cache.find((c) => c.name === 'rize-logs');
+      const res = await automod.setupGuildAutoMod(ctx.guild, logChan?.id);
+      if (!res.ok) {
+        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Setup Failed`, res.error || 'Failed to setup AutoMod rules.')] });
+      }
+
+      const desc = [
+        `### ${EMOJI_SHIELD} Native Discord AutoMod Deployed`,
+        `• **New Rules Created:** ${res.created}`,
+        `• **Active Rules:** ${res.existing}`,
+        `• **Server AutoMod Total:** ${res.total} / 9 rules active`,
+        '',
+        `### ${EMOJI_GEAR} Active Filters`,
+        '• Discord Invites & Phishing Links',
+        '• Malware & Dangerous File Formats',
+        '• Known IP Logger Domains & Webhook Leaks',
+        '• Raid Trigger Phrases & Mass Mention Spams',
+        '• Suspicious Spam & Common Slurs / Profanity',
+        '',
+        '*AutoMod rules run at Discord edge and block bad messages before they appear.*'
+      ].join('\n');
+
+      return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} AutoMod Configured`, desc)] });
+    }
+
+    if (sub === 'badge') {
+      if (!canConfigure(ctx.member)) return no(ctx);
+      const res = await automod.syncAutoModAcrossServers(ctx.guild.client);
+      const needed = Math.max(0, 100 - res.grandTotal);
+      const serversNeeded = Math.ceil(needed / 9);
+
+      const statusText = res.qualified
+        ? `• **Status:** ${EMOJI_ON} **100+ Rules Active! (Qualified)**\n• Discord will automatically display the **Uses AutoMod** badge on Rize profile within 24 hours.`
+        : `• **Status:** ${EMOJI_OFF} In Progress (${res.grandTotal}/100 rules active)\n• Need **${needed} more rules** (~${serversNeeded} more servers).\n• Invite Rize to ${serversNeeded} more test servers with Manage Server, then run \`/automod badge\` again.`;
+
+      const desc = [
+        `### ${EMOJI_SHIELD} Uses AutoMod Badge Sync`,
+        `• **Total Rules Created:** ${res.grandTotal} / 100`,
+        `• **Configured Servers:** ${res.totalServersConfigured}`,
+        '',
+        statusText,
+        '',
+        '[Add Rize to Server](https://discord.com/oauth2/authorize?client_id=1574970846311620608&permissions=8&scope=bot%20applications.commands)'
+      ].join('\n');
+
+      return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} AutoMod Badge Tracker`, desc)] });
+    }
+
+    // Default: status
+    const st = await automod.getGuildAutoModStatus(ctx.guild);
+    if (!st.ok) {
+      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} AutoMod Status`, st.error || 'Failed to fetch status.')] });
+    }
+
+    const rizeLines = st.rizeRules.length
+      ? st.rizeRules.map((r) => `• \`${r.name}\` — ${r.enabled ? EMOJI_ON : EMOJI_OFF}`).join('\n')
+      : '• No Rize AutoMod rules created in this server yet. Run `/automod setup` to deploy.';
+
+    const desc = [
+      `### ${EMOJI_SHIELD} Server AutoMod Rules (${st.totalRules} total)`,
+      rizeLines,
+      '',
+      '*Run `/automod setup` to deploy all 9 recommended rules in this server.*'
+    ].join('\n');
+
+    return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Server AutoMod Status`, desc)] });
+  },
+
   async badges(ctx) {
     const guildCount = ctx.guild.client.guilds.cache.size;
     const slashCount = defs.filter((item) => item.type === 1).length;
+    const autoInfo = await automod.countBotAutoModRules(ctx.guild.client).catch(() => ({ totalRules: 0, serversWithRules: 0 }));
+
+    const autoBadgeStatus = autoInfo.totalRules >= 100
+      ? `Active (${autoInfo.totalRules}/100 rules across ${autoInfo.serversWithRules} servers) • Qualified`
+      : `${autoInfo.totalRules}/100 rules across ${autoInfo.serversWithRules} servers • Run \`/automod badge\` to deploy`;
+
     const desc = [
       `### ${EMOJI_SHIELD} Bot Information`,
       `• **Servers:** Active in ${guildCount} server(s)`,
       `• **Commands:** ${slashCount} slash commands available`,
       '',
-      `### ${EMOJI_GEAR} Badges & Verification`,
+      `### ${EMOJI_GEAR} Discord Badges & Verification`,
+      `• **Uses AutoMod Badge:** ${autoBadgeStatus}`,
       '• **Slash Commands (/):** Active and registered globally.',
-      '• **Bot Verification:** Submitted in the Discord Developer Portal once eligible.',
+      '• **Bot Verification:** Submitted in the Discord Developer Portal once in 75+ servers.',
       '• **Active Developer Badge:** Discontinued by Discord.',
       '• **Bot Directories:** Listed directories grant their own badges independently.',
       '',
-      '*For questions, check the Developer Portal or join the support server.*'
+      '*Run `/automod badge` or `npm run automod:badge` to reach 100 rules for the AutoMod badge.*'
     ].join('\n');
-    return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Rize Bot Status`, desc).setThumbnail(GIF)] });
+    return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Rize Bot Status & Badges`, desc).setThumbnail(GIF)] });
   },
 };
 

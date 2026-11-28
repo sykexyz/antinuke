@@ -5,8 +5,13 @@
   "main": "src/index.js",
   "type": "commonjs",
   "private": true,
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node src/index.js" },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "automod:badge": "node scripts/automod-badge.mjs"
+  },
   "dependencies": {
     "discord.js": "^14.16.3",
     "dotenv": "^16.4.5"

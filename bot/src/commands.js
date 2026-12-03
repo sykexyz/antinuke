@@ -25,7 +25,13 @@ const {
   EMOJI_GEAR,
   EMOJI_WARN,
   EMOJI_ANNOUNCEMENT,
+  DARK,
   RED,
+  GIF,
+  BANNER,
+  INVITE_URL,
+  DEV_URL,
+  APP_ID,
   flag,
   canConfigure,
   canPunish,
@@ -103,19 +109,26 @@ const defs = [
   new ContextMenuCommandBuilder().setName('Rize: Scan Message').setType(ApplicationCommandType.Message).setDMPermission(false),
 ].map((c) => c.setDMPermission(false).toJSON());
 
-const embed = (title, desc) => new EmbedBuilder()
-  .setColor(RED)
-  .setTitle(title)
-  .setDescription(desc)
-  .setFooter({ text: 'RizeSec • Server Protection' })
-  .setTimestamp();
+const embed = (title, desc, opts = {}) => {
+  const e = new EmbedBuilder()
+    .setColor(opts.color !== undefined ? opts.color : DARK)
+    .setFooter({ text: opts.footer || 'RizeSec • Server Protection' })
+    .setTimestamp();
+
+  if (title) e.setTitle(title);
+  if (desc) e.setDescription(desc);
+  if (opts.thumbnail !== false) e.setThumbnail(opts.thumbnail || GIF);
+  if (opts.image) e.setImage(opts.image);
+  if (opts.author) e.setAuthor(opts.author);
+  return e;
+};
 
 const no = (ctx, why = 'You need the whitelist role, server owner status, or a role above Rize.') =>
   ctx.reply({
     embeds: [
       embed(
         `${EMOJI_OFF} Access Denied`,
-        box('Permission Error', [why, 'Make sure your role is placed above Rize in Server Settings.'])
+        `> ${why}\n> Make sure your role is placed above Rize in Server Settings.`
       ),
     ],
   });
@@ -346,23 +359,27 @@ function renderHelpEmbed(pageIdx, prefix = '!') {
     .map((c) => {
       const usageFormatted = c.usage.replace(/!/g, prefix);
       return [
-        `${c.emoji} **\`${c.name}\`**`,
-        `• ${c.desc}`,
-        `• \`${usageFormatted}\``,
-      ].join('\n│ ');
+        `• ${c.emoji} **\`${c.name}\`**`,
+        `> ${c.desc}`,
+        `> \`Usage:\` \`${usageFormatted}\``,
+      ].join('\n');
     })
-    .join('\n│\n│ ');
+    .join('\n\n');
 
-  const desc = box(`${p.category} (Page ${pageIdx + 1}/${HELP_PAGES.length})`, [
+  const desc = [
+    `• **Category:** \`${p.category}\` (Page ${pageIdx + 1} of ${HELP_PAGES.length})`,
+    '',
     items,
     '',
-    'Use the Next / Previous buttons below to switch pages.',
-  ]);
+    `> RizeSec • Server Protection & Security Engine`,
+  ].join('\n');
 
   return new EmbedBuilder()
-    .setColor(RED)
+    .setColor(DARK)
     .setTitle(`${EMOJI_SHIELD} ${p.title}`)
     .setDescription(desc)
+    .setImage(BANNER)
+    .setThumbnail(GIF)
     .setFooter({ text: `Page ${pageIdx + 1} of ${HELP_PAGES.length} • RizeSec` })
     .setTimestamp();
 }
@@ -371,18 +388,18 @@ function helpComponents(pageIdx, total) {
   const navRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('rize_help_prev')
-      .setLabel('◀ Previous')
-      .setStyle(ButtonStyle.Danger)
+      .setLabel('‹ Prev')
+      .setStyle(ButtonStyle.Secondary)
       .setDisabled(pageIdx === 0),
     new ButtonBuilder()
-      .setCustomId('rize_help_counter')
-      .setLabel(`Page ${pageIdx + 1} of ${total}`)
+      .setCustomId('rize_help_count')
+      .setLabel(`${pageIdx + 1} / ${total}`)
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(true),
     new ButtonBuilder()
       .setCustomId('rize_help_next')
-      .setLabel('Next ▶')
-      .setStyle(ButtonStyle.Danger)
+      .setLabel('Next ›')
+      .setStyle(ButtonStyle.Secondary)
       .setDisabled(pageIdx === total - 1)
   );
 
@@ -405,7 +422,18 @@ function helpComponents(pageIdx, total) {
     })
   );
 
-  return [navRow, catRow1, catRow2];
+  const linkRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setLabel('Invite Me')
+      .setStyle(ButtonStyle.Link)
+      .setURL(INVITE_URL),
+    new ButtonBuilder()
+      .setLabel('Website')
+      .setStyle(ButtonStyle.Link)
+      .setURL(DEV_URL)
+  );
+
+  return [navRow, catRow1, catRow2, linkRow];
 }
 
 const run = {
@@ -549,19 +577,28 @@ const run = {
     const lines = ANTIS.map((a) => {
       const isArmed = cfg.anti[a].on;
       const statusIcon = isArmed ? EMOJI_ON : EMOJI_OFF;
-      return `${statusIcon} **anti ${a}**  ·  action: \`${cfg.anti[a].punish}\``;
-    });
+      return `• ${statusIcon} **anti ${a}**  ·  action: \`${cfg.anti[a].punish}\``;
+    }).join('\n');
 
     const desc = [
-      box(`Protection Overview (${enabled}/${ANTIS.length} Active • ${pct}%)`, lines),
+      `• **Protection Overview:** \`${enabled} / ${ANTIS.length} Active (${pct}%)\``,
       '',
-      '*Use `/anti <module> <on|off>` to toggle or `/punishment <module> <action>` to change action.*'
+      lines,
+      '',
+      '> Use `/anti <module> <on|off>` to toggle or `/punishment <module> <action>` to change action.',
     ].join('\n');
+
+    const actionRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('rize_open_help').setLabel('Commands ›').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setLabel('Invite Me').setStyle(ButtonStyle.Link).setURL(INVITE_URL),
+      new ButtonBuilder().setLabel('Website').setStyle(ButtonStyle.Link).setURL(DEV_URL)
+    );
 
     return ctx.reply({
       embeds: [
-        embed(`${EMOJI_SHIELD} Server Protection Status`, desc)
-      ]
+        embed(`${EMOJI_SHIELD} Server Protection Status`, desc, { image: BANNER })
+      ],
+      components: [actionRow],
     });
   },
 
@@ -1174,7 +1211,7 @@ const run = {
     const ancEmbed = new EmbedBuilder()
       .setColor(RED)
       .setTitle(`${EMOJI_ANNOUNCEMENT} ${titleText}`)
-      .setDescription(box('Official Broadcast', messageText.split('\n')))
+      .setDescription(messageText.split('\n').map((l) => (l.trim() ? `> ${l}` : '>')).join('\n'))
       .setFooter({ text: `RizeSec • Broadcast by ${ctx.member.user.tag}` })
       .setTimestamp();
 
@@ -1294,32 +1331,68 @@ const run = {
   },
 
   async badges(ctx) {
-    const guildCount = ctx.guild.client.guilds.cache.size;
+    const client = ctx.guild.client;
+    const guildCount = client.guilds.cache.size;
     const slashCount = defs.filter((item) => item.type === 1).length;
-    const autoInfo = await automod.countBotAutoModRules(ctx.guild.client).catch(() => ({ totalRules: 0, serversWithRules: 0 }));
+    let totalMembers = 0;
+    for (const g of client.guilds.cache.values()) {
+      totalMembers += g.memberCount || 0;
+    }
+    const autoInfo = await automod.countBotAutoModRules(client).catch(() => ({ totalRules: 0, serversWithRules: 0 }));
 
     const autoBadgeStatus = autoInfo.totalRules >= 100
       ? `Active (${autoInfo.totalRules}/100 rules across ${autoInfo.serversWithRules} servers) • Qualified`
-      : `${autoInfo.totalRules}/100 rules across ${autoInfo.serversWithRules} servers • Run \`/automod badge\` to deploy`;
+      : `${autoInfo.totalRules}/100 rules (${autoInfo.serversWithRules} servers) • /automod badge`;
+
+    const uptimeMs = process.uptime() * 1000;
+    const days = Math.floor(uptimeMs / 86400000);
+    const hours = Math.floor((uptimeMs % 86400000) / 3600000);
+    const mins = Math.floor((uptimeMs % 3600000) / 60000);
+    const uptimeStr = days > 0 ? `${days}d ${hours}h ${mins}m` : `${hours}h ${mins}m`;
+    const pingMs = Math.round(client.ws?.ping || 16);
 
     const desc = [
-      box('Bot Overview', [
-        `• **Servers:** Active in ${guildCount} server(s)`,
-        `• **Slash Commands:** ${slashCount} commands registered`,
-      ]),
+      `• **Latency:** \`${pingMs}ms\``,
+      `• **Uptime:** \`${uptimeStr}\``,
+      `• **Users:** \`${totalMembers.toLocaleString()}\``,
+      `• **Servers:** \`${guildCount}\``,
       '',
-      box('Discord Badges & Verification', [
-        `• **Uses AutoMod Badge:** ${autoBadgeStatus}`,
-        '• **Slash Commands (/):** Active and registered globally.',
-        '• **Bot Verification:** Submitted in the Discord Developer Portal once in 75+ servers.',
-        '• **Active Developer Badge:** Discontinued by Discord.',
-        '• **Bot Directories:** Listed directories grant their own badges independently.',
-      ]),
+      `> Rize is built using **discord.js** and **node.js**`,
+      `> \`v20.x\` by **DEV >> https://kxle.ct.ws**`,
       '',
-      '*Run `/automod badge` or `npm run automod:badge` to reach 100 rules for the AutoMod badge.*'
+      `• **Uses AutoMod Badge:** \`${autoBadgeStatus}\``,
+      `• **Slash Commands (/):** \`Active (${slashCount} Registered)\``,
+      `• **Application ID:** \`${APP_ID}\``,
     ].join('\n');
 
-    return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Rize Bot Status & Badges`, desc)] });
+    const actionRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('rize_open_help')
+        .setLabel('Commands ›')
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    const linkRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setLabel('Invite Me')
+        .setStyle(ButtonStyle.Link)
+        .setURL(INVITE_URL),
+      new ButtonBuilder()
+        .setLabel('Website')
+        .setStyle(ButtonStyle.Link)
+        .setURL(DEV_URL)
+    );
+
+    const badgesEmbed = new EmbedBuilder()
+      .setColor(DARK)
+      .setTitle(`${EMOJI_SHIELD} Rize Security Bot`)
+      .setDescription(desc)
+      .setImage(BANNER)
+      .setThumbnail(GIF)
+      .setFooter({ text: 'RizeSec • Server Protection' })
+      .setTimestamp();
+
+    return ctx.reply({ embeds: [badgesEmbed], components: [actionRow, linkRow] });
   },
 };
 
@@ -1431,4 +1504,4 @@ function fromMessage(msg, name, args) {
   };
 }
 
-module.exports = { defs, run, fromSlash, fromMessage, runUserContext, runMessageContext };
+module.exports = { defs, run, fromSlash, fromMessage, runUserContext, runMessageContext, renderHelpEmbed, helpComponents };

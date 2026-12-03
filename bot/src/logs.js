@@ -1,6 +1,6 @@
 const { ChannelType, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
 const store = require('./store');
-const { RED, EMOJI_SHIELD, EMOJI_BELL, box } = require('./util');
+const { DARK, EMOJI_SHIELD, EMOJI_BELL, GIF } = require('./util');
 
 const NAME = 'rize-logs';
 
@@ -49,37 +49,39 @@ async function syncLogAccess(guild) {
 
 function sendWelcome(ch) {
   const desc = [
-    box('Server Protection Initialized', [
-      'Rize is active. Protection against spam, raids, nukes, and unwanted bots is engaged.',
-      'Messages, member joins, voice channels, threads, and role/channel changes are monitored.',
-    ]),
+    '• **System Status:** `RizeSec Active & Armed`',
+    '• **Monitored Scope:** `Messages, joins, voice, threads, roles, channels`',
     '',
-    box('Recommended Setup', [
-      '• Move Rize role above any roles to moderate in Server Settings.',
-      '• Use /antinuke stats to inspect protection modules.',
-      '• Use /lockdown or /panic in case of emergency raids.',
-      '• Use /whitelist role to grant access to server managers.',
-      '• Use /help to browse all available commands.',
-    ]),
+    '> Rize is active. Protection against spam, raids, nukes, and rogue bots is running.',
+    '',
+    '**Quick Setup Checklist**',
+    '• Move the Rize role above any roles to moderate in Server Settings.',
+    '• Use `/antinuke stats` to view and configure protection modules.',
+    '• Use `/whitelist role` to grant management access to your security staff.',
+    '• Use `/lockdown` or `/panic` in emergency raid situations.',
+    '• Use `/help` to browse all interactive commands.',
   ].join('\n');
 
   const e = new EmbedBuilder()
-    .setColor(RED)
-    .setTitle(`${EMOJI_SHIELD} Rize Bot Active`)
+    .setColor(DARK)
+    .setTitle(`${EMOJI_SHIELD} Rize Server Protection Active`)
     .setDescription(desc)
+    .setThumbnail(GIF)
     .setFooter({ text: 'RizeSec • Server Protection' })
     .setTimestamp();
   return ch.send({ embeds: [e] });
 }
 
-async function log(guild, title, desc, color = RED) {
+async function log(guild, title, desc, color = DARK) {
   const ch = await ensureLogChannel(guild, { welcome: true });
   if (!ch) return;
-  const boxedDesc = box(title, typeof desc === 'string' ? desc.split('\n') : desc);
+  const lines = typeof desc === 'string' ? desc.split('\n') : desc;
+  const formattedDesc = lines.map((l) => (l.startsWith('•') || l.startsWith('>') ? l : `• ${l}`)).join('\n');
   const e = new EmbedBuilder()
     .setColor(color)
-    .setTitle(`${EMOJI_BELL} Security Event`)
-    .setDescription(boxedDesc)
+    .setTitle(`${EMOJI_BELL} ${title}`)
+    .setDescription(formattedDesc)
+    .setThumbnail(GIF)
     .setTimestamp()
     .setFooter({ text: 'RizeSec • Server Protection' });
   ch.send({ embeds: [e] }).catch(() => {});

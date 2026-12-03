@@ -50,6 +50,7 @@ function createClient() {
 
   client.on(Events.InteractionCreate, async (i) => {
     try {
+      if (i.isButton() && i.customId === 'rize_open_help') return await cmds.run.help(cmds.fromSlash(i));
       if (i.isUserContextMenuCommand()) return await cmds.runUserContext(i);
       if (i.isMessageContextMenuCommand()) return await cmds.runMessageContext(i);
       if (!i.isChatInputCommand()) return;

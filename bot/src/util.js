@@ -16,8 +16,12 @@ const EMOJI_ANNOUNCEMENT = '<:rize_announcement:1577856056955248660>';
 const STICKER_ON = '1574987768696799352';
 const STICKER_OFF = '1574987772417282228';
 const APP_ID = '1574970846311620608';
+const DARK = 0x2b2d31; // Discord dark mode embed color for seamless card look
 const RED = 0xb3001b;
 const GIF = 'https://file.garden/aahuG_hIDGRlXD24/b189922eab130325a3995bfa1a3021eb.gif';
+const BANNER = 'https://raw.githubusercontent.com/sykexyz/antinuke/main/public/rize-banner.png';
+const INVITE_URL = `https://discord.com/oauth2/authorize?client_id=${APP_ID}`;
+const DEV_URL = 'https://kxle.ct.ws';
 
 const flag = (on) => (on ? EMOJI_ON : EMOJI_OFF);
 
@@ -57,22 +61,22 @@ const pad = (n, w = 4) => String(n).padStart(w, '0');
 function box(header, items) {
   const lines = Array.isArray(items) ? items : [items];
   const out = [];
-  if (header) {
-    out.push(`┌── **${header}**`);
-  } else {
-    out.push(`┌──`);
+  if (header && !['Error', 'Notice', 'Action Summary', 'Sanction Details', 'Permission Error'].includes(header)) {
+    out.push(`**${header}**`);
   }
-  for (const line of lines) {
-    if (!line || line.trim() === '') {
-      out.push(`│`);
+  for (const raw of lines) {
+    if (!raw || String(raw).trim() === '') continue;
+    const line = String(raw).trim();
+    if (line.startsWith('•') || line.startsWith('>') || line.startsWith('-') || line.startsWith('*')) {
+      out.push(line);
+    } else if (['Error', 'Notice', 'Permission Error'].includes(header)) {
+      out.push(`> ${line}`);
     } else {
-      out.push(`│ ${line}`);
+      out.push(`• ${line}`);
     }
   }
-  out.push(`└──`);
   return out.join('\n');
 }
-
 
 module.exports = {
   EMOJI,
@@ -88,8 +92,12 @@ module.exports = {
   STICKER_ON,
   STICKER_OFF,
   APP_ID,
+  DARK,
   RED,
   GIF,
+  BANNER,
+  INVITE_URL,
+  DEV_URL,
   flag,
   topPos,
   canConfigure,

@@ -236,6 +236,12 @@ async function onJoin(member) {
   const g = member.guild;
   tracker.get(g.id, member.id).joins++;
 
+  if (store.guild(g.id).panic) {
+    await member.kick('rize emergency panic mode active').catch(() => {});
+    log(g, 'panic mode', `kicked new join ${member.user.tag} (emergency panic active)`);
+    return;
+  }
+
   if (member.user.bot) {
     if (!on(g.id, 'botadd') || store.guild(g.id).wl.bots.includes(member.id)) return;
     const who = await executor(g, AuditLogEvent.BotAdd, member.id);
@@ -304,12 +310,13 @@ async function onThread(thread) {
 
 async function onWebhooks(channel) {
   const g = channel.guild;
-  if (!on(g.id, 'webhook')) return;
+  if (!on(g.id, 'webhook') && !on(g.id, 'webhookcreate')) return;
   const who = await executor(g, AuditLogEvent.WebhookCreate);
   if (!who || isBypassed(who)) return;
   const hooks = await channel.fetchWebhooks().catch(() => null);
   if (hooks) for (const h of hooks.values()) if (h.owner?.id === who.id) await h.delete('rize anti webhook').catch(() => {});
-  punish(who, 'webhook', `created a webhook in #${channel.name}`);
+  const rule = on(g.id, 'webhookcreate') ? 'webhookcreate' : 'webhook';
+  punish(who, rule, `created a webhook in #${channel.name}`);
 }
 
 async function onGuildUpdate(before, after) {
@@ -331,8 +338,53 @@ function wire(client) {
   client.on('messageDelete', (m) => onDelete(m).catch(console.error));
   client.on('messageUpdate', (a, b) => onEdit(a, b).catch(console.error));
   client.on('guildMemberAdd', (m) => onJoin(m).catch(console.error));
-  client.on('channelDelete', (c) => c.guild && nukeCheck(c.guild, AuditLogEvent.ChannelDelete, c.id, 'channel').catch(console.error));
-  client.on('roleDelete', (r) => nukeCheck(r.guild, AuditLogEvent.RoleDelete, r.id, 'role').catch(console.error));
+
+  client.on('channelCreate', async (channel) => {
+    if (!channel.guild) return;
+    const g = channel.guild;
+    if (!on(g.id, 'channelcreate')) return;
+    const who = await executor(g, AuditLogEvent.ChannelCreate, channel.id);
+    if (!who || isBypassed(who)) return;
+    await channel.delete('rize anti channelcreate: unauthorized channel creation').catch(() => {});
+    punish(who, 'channelcreate', `created unauthorized channel #${channel.name}`);
+  });
+
+  client.on('channelDelete', async (channel) => {
+    if (!channel.guild) return;
+    const g = channel.guild;
+    if (on(g.id, 'channeldelete')) {
+      const who = await executor(g, AuditLogEvent.ChannelDelete, channel.id);
+      if (who && !isBypassed(who)) {
+        punish(who, 'channeldelete', `deleted channel #${channel.name}`);
+        return;
+      }
+    }
+    nukeCheck(g, AuditLogEvent.ChannelDelete, channel.id, 'channel').catch(console.error);
+  });
+
+  client.on('roleCreate', async (role) => {
+    if (!role.guild) return;
+    const g = role.guild;
+    if (!on(g.id, 'rolecreate')) return;
+    const who = await executor(g, AuditLogEvent.RoleCreate, role.id);
+    if (!who || isBypassed(who)) return;
+    await role.delete('rize anti rolecreate: unauthorized role creation').catch(() => {});
+    punish(who, 'rolecreate', `created unauthorized role @${role.name}`);
+  });
+
+  client.on('roleDelete', async (role) => {
+    if (!role.guild) return;
+    const g = role.guild;
+    if (on(g.id, 'roledelete')) {
+      const who = await executor(g, AuditLogEvent.RoleDelete, role.id);
+      if (who && !isBypassed(who)) {
+        punish(who, 'roledelete', `deleted role @${role.name}`);
+        return;
+      }
+    }
+    nukeCheck(g, AuditLogEvent.RoleDelete, role.id, 'role').catch(console.error);
+  });
+
   client.on('guildBanAdd', (b) => nukeCheck(b.guild, AuditLogEvent.MemberBanAdd, b.user.id, 'ban').catch(console.error));
   client.on('threadCreate', (t) => onThread(t).catch(console.error));
   client.on('webhooksUpdate', (c) => onWebhooks(c).catch(console.error));

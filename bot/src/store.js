@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const ANTIS = ['spam', 'link', 'raid', 'nuke', 'thread', 'mention', 'caps', 'zalgo', 'emoji', 'ghostping', 'webhook', 'botadd', 'vanity'];
+const ANTIS = ['spam', 'link', 'raid', 'nuke', 'thread', 'mention', 'caps', 'zalgo', 'emoji', 'ghostping', 'webhook', 'botadd', 'vanity', 'rolecreate', 'roledelete', 'channelcreate', 'channeldelete', 'webhookcreate'];
 
 let db = { guilds: {}, xtimeouts: {}, violations: {} };
 let mongoCol = null;
@@ -19,6 +19,7 @@ function freshGuild() {
     logChannel: null,
     wl: { role: null, bots: [], users: [] },
     anti,
+    panic: false,
   };
 }
 
@@ -113,6 +114,7 @@ function guild(id) {
   const g = db.guilds[id];
   // ensure all anti keys exist
   for (const a of ANTIS) g.anti[a] ??= { on: false, punish: 'xtimeout' };
+  g.panic ??= false;
   return g;
 }
 

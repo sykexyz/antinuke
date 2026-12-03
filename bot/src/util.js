@@ -2,7 +2,7 @@ const { PermissionFlagsBits } = require('discord.js');
 const store = require('./store');
 
 // Custom emojis provided by user
-const EMOJI = '<:rize:1574973435950538943>';
+const EMOJI = '<:rize:1577855587277078650>';
 const EMOJI_SHIELD = '<:rize_shield:1574987772417282228>';
 const EMOJI_ON = '<:rize_on:1575455399598104699>';
 const EMOJI_OFF = '<:rize_off:1575455894601343057>';
@@ -10,6 +10,8 @@ const EMOJI_RAID = '<:rize_raid:1575456277625045094>';
 const EMOJI_BELL = '<:rize_bell:1575456544118800384>';
 const EMOJI_STATS = '<:rize_stats:1575456922847674520>';
 const EMOJI_GEAR = '<:rize_gear:1575457093937537144>';
+const EMOJI_WARN = '<a:rize_warn:1577855877996613775>';
+const EMOJI_ANNOUNCEMENT = '<:rize_announcement:1577856056955248660>';
 
 const STICKER_ON = '1574987768696799352';
 const STICKER_OFF = '1574987772417282228';
@@ -52,6 +54,26 @@ function isBypassed(member) {
 
 const pad = (n, w = 4) => String(n).padStart(w, '0');
 
+function box(header, items) {
+  const lines = Array.isArray(items) ? items : [items];
+  const out = [];
+  if (header) {
+    out.push(`┌── **${header}**`);
+  } else {
+    out.push(`┌──`);
+  }
+  for (const line of lines) {
+    if (!line || line.trim() === '') {
+      out.push(`│`);
+    } else {
+      out.push(`│ ${line}`);
+    }
+  }
+  out.push(`└──`);
+  return out.join('\n');
+}
+
+
 module.exports = {
   EMOJI,
   EMOJI_SHIELD,
@@ -61,6 +83,8 @@ module.exports = {
   EMOJI_BELL,
   EMOJI_STATS,
   EMOJI_GEAR,
+  EMOJI_WARN,
+  EMOJI_ANNOUNCEMENT,
   STICKER_ON,
   STICKER_OFF,
   APP_ID,
@@ -72,5 +96,6 @@ module.exports = {
   canPunish,
   isBypassed,
   pad,
+  box,
   PermissionFlagsBits,
 };

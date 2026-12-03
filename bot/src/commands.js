@@ -23,12 +23,14 @@ const {
   EMOJI_BELL,
   EMOJI_STATS,
   EMOJI_GEAR,
+  EMOJI_WARN,
+  EMOJI_ANNOUNCEMENT,
   RED,
-  GIF,
   flag,
   canConfigure,
   canPunish,
   topPos,
+  box,
 } = require('./util');
 
 const ANTIS = store.ANTIS;
@@ -75,6 +77,28 @@ const defs = [
     .addSubcommand((s) => s.setName('setup').setDescription('Deploy native Discord AutoMod rules in this server'))
     .addSubcommand((s) => s.setName('status').setDescription('View active Discord AutoMod rules in this server'))
     .addSubcommand((s) => s.setName('badge').setDescription('Check or sync 100 AutoMod rules across servers for badge')),
+  new SlashCommandBuilder().setName('lockdown').setDescription('Lock down server channels to prevent messages during raids')
+    .addStringOption((o) => o.setName('scope').setDescription('Lock current channel or all text channels').setRequired(false).addChoices({ name: 'channel', value: 'channel' }, { name: 'all', value: 'all' }))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (if scope is channel)').setRequired(false)),
+  new SlashCommandBuilder().setName('unlock').setDescription('Unlock server channels and restore messaging')
+    .addStringOption((o) => o.setName('scope').setDescription('Unlock current channel or all text channels').setRequired(false).addChoices({ name: 'channel', value: 'channel' }, { name: 'all', value: 'all' }))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (if scope is channel)').setRequired(false)),
+  new SlashCommandBuilder().setName('panic').setDescription('Emergency mode: lock all channels and auto-kick new joins')
+    .addStringOption((o) => o.setName('action').setDescription('Emergency panic state').setRequired(true).addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' }, { name: 'status', value: 'status' })),
+  new SlashCommandBuilder().setName('slowmode').setDescription('Set slowmode cooldown for a channel')
+    .addIntegerOption((o) => o.setName('seconds').setDescription('Slowmode cooldown in seconds (0 to 21600)').setRequired(true).setMinValue(0).setMaxValue(21600))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (default: current channel)').setRequired(false)),
+  new SlashCommandBuilder().setName('strip').setDescription('Strip all manageable roles from a member')
+    .addUserOption((o) => o.setName('user').setDescription('Target member').setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('Reason for stripping roles').setRequired(false)),
+  new SlashCommandBuilder().setName('announcement').setDescription('Send a server announcement in a boxed embed')
+    .addStringOption((o) => o.setName('message').setDescription('Announcement message text').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (default: current channel)').setRequired(false))
+    .addStringOption((o) => o.setName('title').setDescription('Optional announcement title').setRequired(false)),
+  new SlashCommandBuilder().setName('anc').setDescription('Quick alias for /announcement')
+    .addStringOption((o) => o.setName('message').setDescription('Announcement message text').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (default: current channel)').setRequired(false))
+    .addStringOption((o) => o.setName('title').setDescription('Optional announcement title').setRequired(false)),
   new ContextMenuCommandBuilder().setName('Rize: Security Check').setType(ApplicationCommandType.User).setDMPermission(false),
   new ContextMenuCommandBuilder().setName('Rize: Scan Message').setType(ApplicationCommandType.Message).setDMPermission(false),
 ].map((c) => c.setDMPermission(false).toJSON());
@@ -83,7 +107,7 @@ const embed = (title, desc) => new EmbedBuilder()
   .setColor(RED)
   .setTitle(title)
   .setDescription(desc)
-  .setFooter({ text: 'RizeSec • Server Protection', iconURL: GIF })
+  .setFooter({ text: 'RizeSec • Server Protection' })
   .setTimestamp();
 
 const no = (ctx, why = 'You need the whitelist role, server owner status, or a role above Rize.') =>
@@ -91,18 +115,11 @@ const no = (ctx, why = 'You need the whitelist role, server owner status, or a r
     embeds: [
       embed(
         `${EMOJI_OFF} Access Denied`,
-        `${why}\n\nMake sure your role is placed above Rize in Server Settings.`
-      )
+        box('Permission Error', [why, 'Make sure your role is placed above Rize in Server Settings.'])
+      ),
     ],
-    ephemeral: true,
   });
 
-const fmtMs = (ms) => {
-  const m = Math.floor(ms / 60000);
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
-};
-
-// Exactly 4 commands displayed per page across 5 categories
 const HELP_PAGES = [
   {
     category: 'Server Protection',
@@ -116,30 +133,67 @@ const HELP_PAGES = [
         emoji: EMOJI_SHIELD,
       },
       {
-        name: '/antinuke stats',
-        desc: 'View all active protection modules and their current punishment.',
-        usage: '/antinuke stats',
-        emoji: EMOJI_SHIELD,
-      },
-      {
         name: '/punishment <module> <action>',
-        desc: 'Set punishment action (kick, ban, xtimeout) for a module.',
+        desc: 'Set punishment on violation (kick, ban, or xtimeout).',
         usage: '/punishment spam xtimeout',
-        emoji: EMOJI_RAID,
+        emoji: EMOJI_GEAR,
       },
       {
-        name: '/setup',
-        desc: 'Create or verify the private #rize-logs channel.',
-        usage: '/setup',
-        emoji: EMOJI_BELL,
+        name: '/antinuke stats',
+        desc: 'View all active protection modules and actions.',
+        usage: '/antinuke stats',
+        emoji: EMOJI_STATS,
+      },
+      {
+        name: '/prefix set <new>',
+        desc: 'Change the custom prefix for message commands.',
+        usage: '/prefix set new:!',
+        emoji: EMOJI_GEAR,
+      },
+    ],
+  },
+  {
+    category: 'Lockdown & Emergency',
+    buttonLabel: 'Lockdown',
+    title: 'Emergency & Lockdown',
+    commands: [
+      {
+        name: '/lockdown [scope] [channel]',
+        desc: 'Lock down channels to halt messaging during raids.',
+        usage: '/lockdown scope:all',
+        emoji: EMOJI_WARN,
+      },
+      {
+        name: '/unlock [scope] [channel]',
+        desc: 'Unlock channels and restore normal messaging permissions.',
+        usage: '/unlock scope:all',
+        emoji: EMOJI_ON,
+      },
+      {
+        name: '/panic <action>',
+        desc: 'Emergency mode: lock all channels and auto-kick new joins.',
+        usage: '/panic action:on',
+        emoji: EMOJI_WARN,
+      },
+      {
+        name: '/slowmode <seconds> [channel]',
+        desc: 'Set slowmode cooldown timer for a channel.',
+        usage: '/slowmode seconds:5',
+        emoji: EMOJI_GEAR,
       },
     ],
   },
   {
     category: 'AutoMod & Defense',
     buttonLabel: 'AutoMod',
-    title: 'AutoMod & Edge Defense',
+    title: 'AutoMod & Defense',
     commands: [
+      {
+        name: '/strip <user> [reason]',
+        desc: 'Strip all manageable roles from a compromised member.',
+        usage: '/strip user:@member',
+        emoji: EMOJI_WARN,
+      },
       {
         name: '/automod setup',
         desc: 'Deploy 9 native Discord AutoMod rules in this server.',
@@ -158,104 +212,129 @@ const HELP_PAGES = [
         usage: '/automod badge',
         emoji: EMOJI_ON,
       },
+    ],
+  },
+  {
+    category: 'Announcements & Tools',
+    buttonLabel: 'Announce',
+    title: 'Announcements & Tools',
+    commands: [
+      {
+        name: '/announcement <msg> [ch] [title]',
+        desc: 'Broadcast an official server announcement in a boxed embed.',
+        usage: '/announcement message:Hello Everyone!',
+        emoji: EMOJI_ANNOUNCEMENT,
+      },
+      {
+        name: '/anc <msg> [ch] [title]',
+        desc: 'Quick alias for broadcasting server announcements.',
+        usage: '/anc message:Server update',
+        emoji: EMOJI_ANNOUNCEMENT,
+      },
+      {
+        name: 'Rize: Security Check',
+        desc: 'Right-click member → Apps to view violations and role rank.',
+        usage: 'Right-click user → Apps → Rize: Security Check',
+        emoji: EMOJI_STATS,
+      },
       {
         name: 'Rize: Scan Message',
-        desc: 'Right-click any message → Apps to scan for spam and links.',
+        desc: 'Right-click message → Apps to scan for spam and links.',
         usage: 'Right-click message → Apps → Rize: Scan Message',
-        emoji: EMOJI_STATS,
+        emoji: EMOJI_SHIELD,
       },
     ],
   },
   {
     category: 'Whitelist Management',
     buttonLabel: 'Whitelist',
-    title: 'Whitelist Commands',
+    title: 'Whitelist Configuration',
     commands: [
       {
         name: '/whitelist role <add|remove>',
-        desc: 'Set or clear the server role allowed to manage Rize.',
-        usage: '/whitelist role add role:@Moderator',
-        emoji: EMOJI_GEAR,
+        desc: 'Grant server managers access to bot settings.',
+        usage: '/whitelist role add role:@Security',
+        emoji: EMOJI_SHIELD,
       },
       {
         name: '/whitelist bot <add|remove>',
-        desc: 'Allow a trusted bot to bypass anti-bot and spam filters.',
-        usage: '/whitelist bot add bot:@MusicBot',
+        desc: 'Exempt a trusted bot from anti-botadd and anti-spam.',
+        usage: '/whitelist bot add bot:@Bot',
         emoji: EMOJI_ON,
       },
       {
         name: '/whitelist user <add|remove>',
-        desc: 'Allow a trusted member to bypass server protections.',
-        usage: '/whitelist user add user:@Friend',
+        desc: 'Exempt a trusted member from all anti modules.',
+        usage: '/whitelist user add user:@User',
         emoji: EMOJI_ON,
       },
       {
         name: '/whitelist list',
-        desc: 'List all trusted roles, bots, and users for this server.',
+        desc: 'View whitelisted roles, bots, and members.',
         usage: '/whitelist list',
-        emoji: EMOJI_ON,
+        emoji: EMOJI_STATS,
       },
     ],
   },
   {
-    category: 'Member Moderation',
-    buttonLabel: 'Moderation',
-    title: 'Moderation Commands',
+    category: 'Sanctions & Moderation',
+    buttonLabel: 'Sanctions',
+    title: 'Sanctions & Tracking',
     commands: [
-      {
-        name: '/xtimeout <user> [reason]',
-        desc: 'Apply a 5-hour timeout, disconnect from voice, and block threads.',
-        usage: '/xtimeout user:@badactor reason:spamming',
-        emoji: EMOJI_RAID,
-      },
       {
         name: '/unpunish <username>',
-        desc: 'Remove an active timeout and restore member access.',
-        usage: '/unpunish username:@member',
+        desc: 'Revoke active 5-hour xtimeout for a member.',
+        usage: '/unpunish username:@User',
         emoji: EMOJI_ON,
-      },
-      {
-        name: '/kick <user> [reason]',
-        desc: 'Kick a member from the server.',
-        usage: '/kick user:@member reason:breaking rules',
-        emoji: EMOJI_RAID,
-      },
-      {
-        name: '/ban <user> [reason]',
-        desc: 'Ban a member and remove recent messages.',
-        usage: '/ban user:@raider reason:raiding server',
-        emoji: EMOJI_RAID,
-      },
-    ],
-  },
-  {
-    category: 'Settings & Badges',
-    buttonLabel: 'Settings',
-    title: 'Settings & Bot Info',
-    commands: [
-      {
-        name: '/monitor <user>',
-        desc: 'View member message rate, voice time, and recent violations.',
-        usage: '/monitor user:@member',
-        emoji: EMOJI_STATS,
       },
       {
         name: '/userinfo [user]',
-        desc: 'Check member account age, join date, and role rank.',
-        usage: '/userinfo user:@member',
+        desc: 'View member account creation, join date, and violations.',
+        usage: '/userinfo user:@User',
         emoji: EMOJI_STATS,
       },
       {
-        name: '/prefix set <new>',
-        desc: 'Change the custom prefix for message commands.',
-        usage: '/prefix set new:!',
-        emoji: EMOJI_GEAR,
+        name: '/setup',
+        desc: 'Create or verify the private #rize-logs channel.',
+        usage: '/setup',
+        emoji: EMOJI_BELL,
       },
       {
+        name: '/monitor <user>',
+        desc: 'View real-time message rate and voice activity.',
+        usage: '/monitor user:@User',
+        emoji: EMOJI_STATS,
+      },
+    ],
+  },
+  {
+    category: 'Bot Information',
+    buttonLabel: 'Bot Info',
+    title: 'Bot Info & Badges',
+    commands: [
+      {
         name: '/badges',
-        desc: 'View Rize Bot server count, AutoMod badge, and Discord status.',
+        desc: 'View Rize Bot server count, AutoMod badge, and status.',
         usage: '/badges',
         emoji: EMOJI_SHIELD,
+      },
+      {
+        name: '/help',
+        desc: 'Open this interactive 7-page command browser.',
+        usage: '/help',
+        emoji: EMOJI,
+      },
+      {
+        name: '/commands',
+        desc: 'View complete paginated command list.',
+        usage: '/commands',
+        emoji: EMOJI,
+      },
+      {
+        name: '/kick <user> [reason]',
+        desc: 'Kick an abusive member from the server.',
+        usage: '/kick user:@User reason:Raid',
+        emoji: EMOJI_WARN,
       },
     ],
   },
@@ -267,27 +346,24 @@ function renderHelpEmbed(pageIdx, prefix = '!') {
     .map((c) => {
       const usageFormatted = c.usage.replace(/!/g, prefix);
       return [
-        `**${c.emoji} \`${c.name}\`**`,
-        `> ${c.desc}`,
-        `> \`Usage:\` \`${usageFormatted}\``,
-      ].join('\n');
+        `${c.emoji} **\`${c.name}\`**`,
+        `• ${c.desc}`,
+        `• \`${usageFormatted}\``,
+      ].join('\n│ ');
     })
-    .join('\n\n');
+    .join('\n│\n│ ');
 
-  const desc = [
-    `**${p.category}** • 4 commands shown`,
-    '',
+  const desc = box(`${p.category} (Page ${pageIdx + 1}/${HELP_PAGES.length})`, [
     items,
     '',
-    `*Use the Next and Previous buttons below to switch pages.*`,
-  ].join('\n');
+    'Use the Next / Previous buttons below to switch pages.',
+  ]);
 
   return new EmbedBuilder()
     .setColor(RED)
-    .setTitle(`${p.title}`)
+    .setTitle(`${EMOJI_SHIELD} ${p.title}`)
     .setDescription(desc)
-    .setThumbnail(GIF)
-    .setFooter({ text: `Page ${pageIdx + 1} of ${HELP_PAGES.length} • RizeSec`, iconURL: GIF })
+    .setFooter({ text: `Page ${pageIdx + 1} of ${HELP_PAGES.length} • RizeSec` })
     .setTimestamp();
 }
 
@@ -310,8 +386,8 @@ function helpComponents(pageIdx, total) {
       .setDisabled(pageIdx === total - 1)
   );
 
-  const catRow = new ActionRowBuilder().addComponents(
-    HELP_PAGES.map((cat, idx) =>
+  const catRow1 = new ActionRowBuilder().addComponents(
+    HELP_PAGES.slice(0, 4).map((cat, idx) =>
       new ButtonBuilder()
         .setCustomId(`rize_help_cat_${idx}`)
         .setLabel(cat.buttonLabel)
@@ -319,7 +395,17 @@ function helpComponents(pageIdx, total) {
     )
   );
 
-  return [navRow, catRow];
+  const catRow2 = new ActionRowBuilder().addComponents(
+    HELP_PAGES.slice(4).map((cat, idx) => {
+      const realIdx = idx + 4;
+      return new ButtonBuilder()
+        .setCustomId(`rize_help_cat_${realIdx}`)
+        .setLabel(cat.buttonLabel)
+        .setStyle(pageIdx === realIdx ? ButtonStyle.Primary : ButtonStyle.Secondary);
+    })
+  );
+
+  return [navRow, catRow1, catRow2];
 }
 
 const run = {
@@ -365,20 +451,28 @@ const run = {
     return message;
   },
 
+  async commands(ctx) {
+    return run.help(ctx);
+  },
+
   async setup(ctx) {
     if (!canConfigure(ctx.member)) return no(ctx);
     const ch = await ensureLogChannel(ctx.guild);
     const desc = ch
-      ? `${EMOJI_ON} Log channel is ready at ${ch}.\n\nOnly server managers and the whitelist role can view it.`
-      : `${EMOJI_OFF} Could not create the log channel. Please ensure Rize has the Manage Channels permission.`;
-    return ctx.reply({ embeds: [embed(`${EMOJI_BELL} Logs Setup`, desc).setImage(GIF)] });
+      ? box('Log Channel Ready', [
+          `• **Channel:** ${ch}`,
+          '• **Visibility:** Whitelist role & server managers only',
+          '• **Status:** Real-time security alerts enabled',
+        ])
+      : box('Setup Notice', ['Could not create the log channel. Please ensure Rize has Manage Channels permission.']);
+    return ctx.reply({ embeds: [embed(`${EMOJI_BELL} Logs Setup`, desc)] });
   },
 
   async prefix(ctx) {
     if (!canConfigure(ctx.member)) return no(ctx);
     const p = ctx.str('new');
     if (!p || p.length > 5) {
-      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Prefix`, 'The prefix must be 1 to 5 characters long.')] });
+      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Prefix`, box('Error', ['The prefix must be 1 to 5 characters long.']))] });
     }
     store.guild(ctx.guild.id).prefix = p;
     store.save();
@@ -387,7 +481,10 @@ const run = {
       embeds: [
         embed(
           `${EMOJI_GEAR} Prefix Updated`,
-          `Message commands now start with \`${p}\` (e.g. \`${p}help\`).\nSlash commands still work anytime with \`/\`.`
+          box('Configuration Saved', [
+            `• **New Prefix:** \`${p}\` (e.g. \`${p}help\`)`,
+            '• **Slash Commands:** Always available using `/`',
+          ])
         )
       ]
     });
@@ -398,7 +495,7 @@ const run = {
     const mod = ctx.str('module');
     const state = ctx.str('state');
     if (!ANTIS.includes(mod) || !['on', 'off'].includes(state)) {
-      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Module`, 'Please select a valid protection module and on/off state.')] });
+      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Module`, box('Error', ['Please select a valid protection module and on/off state.']))] });
     }
     const isArmed = state === 'on';
     store.guild(ctx.guild.id).anti[mod].on = isArmed;
@@ -410,7 +507,11 @@ const run = {
       embeds: [
         embed(
           `${EMOJI_SHIELD} Protection Updated`,
-          `${statusIcon} **anti ${mod}** is now **${state.toUpperCase()}**.\n${EMOJI_RAID} Action on violation: \`${p}\``
+          box('Module Status', [
+            `• **Module:** anti ${mod}`,
+            `• **Status:** ${statusIcon} ${state.toUpperCase()}`,
+            `• **Action on Violation:** \`${p}\``,
+          ])
         )
       ]
     });
@@ -421,7 +522,7 @@ const run = {
     const mod = ctx.str('module');
     const type = ctx.str('type');
     if (!ANTIS.includes(mod) || !['kick', 'ban', 'xtimeout'].includes(type)) {
-      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Settings`, 'Choose a valid protection module and action.')] });
+      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Action`, box('Error', ['Please choose a valid module and action (kick, ban, or xtimeout).']))] });
     }
     store.guild(ctx.guild.id).anti[mod].punish = type;
     store.save();
@@ -429,8 +530,11 @@ const run = {
     return ctx.reply({
       embeds: [
         embed(
-          `${EMOJI_RAID} Punishment Updated`,
-          `When **anti ${mod}** is triggered, Rize will **${type.toUpperCase()}** the member.`
+          `${EMOJI_GEAR} Punishment Configured`,
+          box('Sanction Rule', [
+            `• **Module:** anti ${mod}`,
+            `• **New Action:** \`${type}\``,
+          ])
         )
       ]
     });
@@ -446,21 +550,17 @@ const run = {
       const isArmed = cfg.anti[a].on;
       const statusIcon = isArmed ? EMOJI_ON : EMOJI_OFF;
       return `${statusIcon} **anti ${a}**  ·  action: \`${cfg.anti[a].punish}\``;
-    }).join('\n');
+    });
 
     const desc = [
-      `**Active Protections:** ${enabled} / ${ANTIS.length} enabled (${pct}%)`,
+      box(`Protection Overview (${enabled}/${ANTIS.length} Active • ${pct}%)`, lines),
       '',
-      lines,
-      '',
-      `*Use \`/anti <module> <on|off>\` to toggle or \`/punishment <module> <action>\` to change action.*`
+      '*Use `/anti <module> <on|off>` to toggle or `/punishment <module> <action>` to change action.*'
     ].join('\n');
 
     return ctx.reply({
       embeds: [
         embed(`${EMOJI_SHIELD} Server Protection Status`, desc)
-          .setThumbnail(GIF)
-          .setFooter({ text: `RizeSec • ${enabled}/${ANTIS.length} Protections Active`, iconURL: GIF })
       ]
     });
   },
@@ -472,90 +572,166 @@ const run = {
     const sub = ctx.sub();
 
     if (sub === 'list') {
-      const role = cfg.wl.role ? `<@&${cfg.wl.role}>` : '*None configured*';
-      const bots = cfg.wl.bots.length ? cfg.wl.bots.map((id) => `<@${id}>`).join(' • ') : '*No trusted bots*';
-      const users = cfg.wl.users.length ? cfg.wl.users.map((id) => `<@${id}>`).join(' • ') : '*No trusted users*';
-      const desc = [
-        `### ${EMOJI_GEAR} Whitelist Role`,
-        `${role}`,
-        `*(Members with this role can manage Rize settings)*`,
-        '',
-        `### ${EMOJI_ON} Trusted Bots (${cfg.wl.bots.length})`,
-        `${bots}`,
-        '',
-        `### ${EMOJI_ON} Trusted Users (${cfg.wl.users.length})`,
-        `${users}`,
-      ].join('\n');
-      return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Server Whitelist`, desc)] });
+      const r = cfg.wl.role ? `<@&${cfg.wl.role}>` : 'None';
+      const b = cfg.wl.bots.length ? cfg.wl.bots.map((id) => `<@${id}>`).join(', ') : 'None';
+      const u = cfg.wl.users.length ? cfg.wl.users.map((id) => `<@${id}>`).join(', ') : 'None';
+
+      const desc = box('Active Whitelist', [
+        `• **Config Role:** ${r}`,
+        `• **Trusted Bots:** ${b}`,
+        `• **Trusted Users:** ${u}`,
+      ]);
+
+      return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Whitelist Registry`, desc)] });
     }
 
     if (group === 'role') {
-      if (ctx.member.id !== ctx.guild.ownerId && topPos(ctx.member) <= topPos(ctx.guild.members.me)) {
-        return no(ctx, 'Only the server owner or someone with a role higher than Rize can set the whitelist role.');
-      }
       if (sub === 'add') {
         const role = ctx.role('role');
-        if (!role) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Role Required`, 'Please select a valid role.')] });
         cfg.wl.role = role.id;
+        store.save();
         await syncLogAccess(ctx.guild);
-      } else {
-        cfg.wl.role = null;
+        log(ctx.guild, 'whitelist role added', `${ctx.member} set config role to ${role}`);
+        return ctx.reply({ embeds: [embed(`${EMOJI_ON} Whitelist Role Set`, box('Role Designated', [`• **Role:** ${role}`, '• Members with this role can configure Rize settings.']))] });
       }
-      store.save();
-      log(ctx.guild, 'whitelist updated', `${ctx.member} ${sub === 'add' ? `set whitelist role to <@&${cfg.wl.role}>` : 'cleared the whitelist role'}`);
-      return ctx.reply({
-        embeds: [
-          embed(
-            `${EMOJI_GEAR} Whitelist Role Updated`,
-            cfg.wl.role ? `<@&${cfg.wl.role}> can now configure Rize.` : 'The whitelist role has been cleared.'
-          )
-        ]
-      });
+      if (sub === 'remove') {
+        cfg.wl.role = null;
+        store.save();
+        log(ctx.guild, 'whitelist role removed', `${ctx.member} cleared the config role`);
+        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Whitelist Role Cleared`, box('Role Removed', ['• Only server owner and members above Rize can configure settings.']))] });
+      }
     }
 
-    const list = group === 'bot' ? cfg.wl.bots : cfg.wl.users;
-    const target = ctx.user(group === 'bot' ? 'bot' : 'user');
-    if (!target) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Missing Target`, 'Please mention an account.')] });
-    if (group === 'bot' && !target.bot) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Not A Bot`, 'That user is not a bot account.')] });
+    if (group === 'bot') {
+      const b = ctx.user('bot');
+      if (!b?.bot) {
+        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Invalid Target`, box('Error', ['Please choose a valid bot account.']))] });
+      }
+      if (sub === 'add') {
+        if (!cfg.wl.bots.includes(b.id)) cfg.wl.bots.push(b.id);
+        store.save();
+        log(ctx.guild, 'bot whitelisted', `${ctx.member} whitelisted bot ${b.tag}`);
+        return ctx.reply({ embeds: [embed(`${EMOJI_ON} Bot Whitelisted`, box('Exemption Granted', [`• **Bot:** ${b} (\`${b.id}\`)`, '• Exempted from anti-botadd and anti-spam filters.']))] });
+      }
+      if (sub === 'remove') {
+        cfg.wl.bots = cfg.wl.bots.filter((id) => id !== b.id);
+        store.save();
+        log(ctx.guild, 'bot unwhitelisted', `${ctx.member} removed ${b.tag} from whitelist`);
+        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Bot Removed`, box('Exemption Revoked', [`• **Bot:** ${b} (\`${b.id}\`)`, '• Now subject to standard bot protection rules.']))] });
+      }
+    }
 
-    const idx = list.indexOf(target.id);
-    if (sub === 'add' && idx === -1) list.push(target.id);
-    if (sub === 'remove' && idx !== -1) list.splice(idx, 1);
-    store.save();
+    if (group === 'user') {
+      const u = ctx.user('user');
+      if (sub === 'add') {
+        if (!cfg.wl.users.includes(u.id)) cfg.wl.users.push(u.id);
+        store.save();
+        log(ctx.guild, 'user whitelisted', `${ctx.member} whitelisted user ${u.tag}`);
+        return ctx.reply({ embeds: [embed(`${EMOJI_ON} User Whitelisted`, box('Exemption Granted', [`• **User:** ${u} (\`${u.id}\`)`, '• Exempted from all anti-abuse rules.']))] });
+      }
+      if (sub === 'remove') {
+        cfg.wl.users = cfg.wl.users.filter((id) => id !== u.id);
+        store.save();
+        log(ctx.guild, 'user unwhitelisted', `${ctx.member} removed ${u.tag} from whitelist`);
+        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} User Removed`, box('Exemption Revoked', [`• **User:** ${u} (\`${u.id}\`)`, '• Now subject to standard security enforcement.']))] });
+      }
+    }
+  },
 
-    log(ctx.guild, 'whitelist updated', `${ctx.member} ${sub === 'add' ? 'added' : 'removed'} ${target} (${group})`);
+  async kick(ctx) {
+    const target = ctx.user('user');
+    const reason = ctx.str('reason') || 'Manual moderation';
+    const m = target ? await ctx.guild.members.fetch(target.id).catch(() => null) : null;
+    if (!m) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Member Not Found`, box('Error', ['Could not find that member in this server.']))] });
+    if (!canPunish(ctx.member, m)) return no(ctx, 'You cannot kick a member who outranks you or the bot.');
+
+    await m.kick(`rize: ${reason}`);
+    log(ctx.guild, 'manual kick', `${ctx.member} kicked ${m.user.tag} (\`${m.id}\`): ${reason}`);
     return ctx.reply({
       embeds: [
         embed(
-          `${EMOJI_ON} Whitelist Updated`,
-          `${target} was ${sub === 'add' ? 'added to' : 'removed from'} the trusted ${group} list.`
+          `${EMOJI_WARN} Member Kicked`,
+          box('Action Summary', [
+            `• **User:** ${m.user.tag} (\`${m.id}\`)`,
+            `• **Moderator:** ${ctx.member}`,
+            `• **Reason:** ${reason}`,
+          ])
         )
       ]
     });
   },
 
-  async kick(ctx) { return manual(ctx, 'kick'); },
-  async ban(ctx) { return manual(ctx, 'ban'); },
-  async xtimeout(ctx) { return manual(ctx, 'xtimeout'); },
+  async ban(ctx) {
+    const target = ctx.user('user');
+    const reason = ctx.str('reason') || 'Manual moderation';
+    const m = target ? await ctx.guild.members.fetch(target.id).catch(() => null) : null;
+    if (m && !canPunish(ctx.member, m)) return no(ctx, 'You cannot ban a member who outranks you or the bot.');
 
-  async unpunish(ctx) {
-    const u = ctx.user('username');
-    const m = u && (await ctx.guild.members.fetch(u.id).catch(() => null));
-    if (!m) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Member Not Found`, 'Target member could not be found in this server.')] });
-    if (ctx.member.id !== ctx.guild.ownerId && topPos(ctx.member) <= topPos(m)) {
-      return no(ctx, 'Your highest role must outrank the target member.');
-    }
-    if (!isX(ctx.guild.id, m.id)) {
-      return ctx.reply({ embeds: [embed(`${EMOJI_STATS} No Active Timeout`, `${m} does not currently have an active X-Timeout.`)] });
-    }
-    clearX(ctx.guild.id, m.id);
-    await m.timeout(null, `unpunished by ${ctx.member.user.tag}`).catch(() => {});
-    log(ctx.guild, 'unpunish', `${ctx.member} removed the timeout on ${m}`);
+    await ctx.guild.members.ban(target.id, { reason: `rize: ${reason}`, deleteMessageSeconds: 86400 });
+    log(ctx.guild, 'manual ban', `${ctx.member} banned ${target.tag} (\`${target.id}\`): ${reason}`);
     return ctx.reply({
       embeds: [
         embed(
-          `${EMOJI_ON} Timeout Removed`,
-          `${m} has been unmuted and their X-Timeout restriction was cleared.`
+          `${EMOJI_WARN} Member Banned`,
+          box('Action Summary', [
+            `• **User:** ${target.tag} (\`${target.id}\`)`,
+            `• **Moderator:** ${ctx.member}`,
+            `• **Reason:** ${reason}`,
+          ])
+        )
+      ]
+    });
+  },
+
+  async xtimeout(ctx) {
+    const target = ctx.user('user');
+    const reason = ctx.str('reason') || 'Manual moderation';
+    const m = target ? await ctx.guild.members.fetch(target.id).catch(() => null) : null;
+    if (!m) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Member Not Found`, box('Error', ['Could not find that member in this server.']))] });
+    if (!canPunish(ctx.member, m)) return no(ctx, 'You cannot apply X-Timeout to a member who outranks you or the bot.');
+
+    await xtimeout(m, reason);
+    log(ctx.guild, 'manual xtimeout', `${ctx.member} applied xtimeout to ${m.user.tag} (\`${m.id}\`): ${reason}`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_WARN} X-Timeout Applied`,
+          box('Sanction Details', [
+            `• **User:** ${m.user.tag} (\`${m.id}\`)`,
+            '• **Duration:** 5 Hours',
+            '• **Actions:** Chat timeout, VC disconnect, thread creation blocked',
+            `• **Moderator:** ${ctx.member}`,
+            `• **Reason:** ${reason}`,
+          ])
+        )
+      ]
+    });
+  },
+
+  async unpunish(ctx) {
+    if (!canConfigure(ctx.member)) return no(ctx);
+    const target = ctx.user('username');
+    if (!target) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Target Required`, box('Error', ['Please mention or provide the user ID.']))] });
+    const m = await ctx.guild.members.fetch(target.id).catch(() => null);
+
+    if (m && topPos(ctx.member) <= topPos(m) && ctx.member.id !== ctx.guild.ownerId) {
+      return no(ctx, 'You can only unpunish members below your highest role.');
+    }
+
+    clearX(ctx.guild.id, target.id);
+    if (m && m.isCommunicationDisabled()) {
+      await m.timeout(null, `rize unpunish by ${ctx.member.user.tag}`).catch(() => {});
+    }
+    log(ctx.guild, 'unpunished', `${ctx.member} removed xtimeout from ${target.tag} (\`${target.id}\`)`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_ON} Sanction Revoked`,
+          box('Clear Status', [
+            `• **User:** ${target.tag} (\`${target.id}\`)`,
+            '• **Status:** X-Timeout cleared and timeout removed',
+            `• **Moderator:** ${ctx.member}`,
+          ])
         )
       ]
     });
@@ -568,21 +744,19 @@ const run = {
     const active = isX(ctx.guild.id, u.id);
     const statusText = active ? 'Timed out (X-Timeout active)' : (v.length > 0 ? `${v.length} recorded violation(s)` : 'Clean / No violations');
 
-    const desc = [
-      `**User:** ${u} (\`${u.id}\`)`,
-      `**Account type:** ${u.bot ? 'Bot' : 'Member'}`,
-      `**Highest role:** ${m ? m.roles.highest : 'None'}`,
-      `**Created:** <t:${Math.floor(u.createdTimestamp / 1000)}:R>`,
-      `**Joined server:** ${m ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : 'Not in server'}`,
-      '',
-      `**Status:** ${statusText}`,
-      `**Total violations:** ${v.length}`
-    ].join('\n');
+    const desc = box('Account Overview', [
+      `• **User:** ${u} (\`${u.id}\`)`,
+      `• **Account Type:** ${u.bot ? 'Bot' : 'Member'}`,
+      `• **Highest Role:** ${m ? m.roles.highest : 'None'}`,
+      `• **Created:** <t:${Math.floor(u.createdTimestamp / 1000)}:R>`,
+      `• **Joined Server:** ${m ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : 'Not in server'}`,
+      `• **Status:** ${statusText}`,
+      `• **Total Violations:** ${v.length}`,
+    ]);
 
     return ctx.reply({
       embeds: [
         embed(`${EMOJI_STATS} User Info: ${u.username}`, desc)
-          .setThumbnail(u.displayAvatarURL({ size: 256 }))
       ]
     });
   },
@@ -590,33 +764,445 @@ const run = {
   async monitor(ctx) {
     if (!canConfigure(ctx.member)) return no(ctx);
     const u = ctx.user('user');
-    if (!u) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Member Required`, 'Please select a member to inspect.')] });
-    const m = await ctx.guild.members.fetch(u.id).catch(() => null);
-    const s = tracker.get(ctx.guild.id, u.id);
-    const v = tracker.violations(ctx.guild.id, u.id);
-    const recent = v.slice(-5).reverse().map((x) => `• \`${x.rule}\` <t:${Math.floor(x.at / 1000)}:R>`).join('\n') || '*No violations recorded*';
-    const rate = tracker.perMinute(ctx.guild.id, u.id);
+    if (!u) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Member Required`, box('Error', ['Please specify a member to monitor.']))] });
+    const snap = tracker.snapshot(ctx.guild.id, u.id);
 
-    const desc = [
-      `**Member:** ${u} (\`${u.id}\`)`,
-      `**Message speed:** ${rate} msgs/min`,
-      `**Messages recorded:** ${s.total}`,
-      `**Channels used:** ${s.channels.size}`,
-      `**Voice channel:** ${m?.voice?.channel ? m.voice.channel : 'Not connected'}`,
-      `**Time in voice:** ${fmtMs(tracker.vcTotal(ctx.guild.id, u.id))}`,
-      `**Threads created:** ${s.threads}`,
-      `**X-Timeout status:** ${isX(ctx.guild.id, u.id) ? 'ACTIVE' : 'None'}`,
-      '',
-      `**Recent Violations (${v.length})**`,
-      recent
-    ].join('\n');
+    const desc = box('Activity Analytics', [
+      `• **Target:** ${u} (\`${u.id}\`)`,
+      `• **Message Rate:** ${snap.rate}/min`,
+      `• **Total Messages:** ${snap.messages}`,
+      `• **Voice Time:** ${snap.vcMinutes} minutes`,
+      `• **Server Joins:** ${snap.joins}`,
+      `• **Threads Created:** ${snap.threads}`,
+      `• **Rule Violations:** ${snap.violations}`,
+    ]);
 
     return ctx.reply({
       embeds: [
         embed(`${EMOJI_STATS} Activity Monitor: ${u.username}`, desc)
-          .setThumbnail(u.displayAvatarURL({ size: 256 }))
       ]
     });
+  },
+
+  async lockdown(ctx) {
+    if (!canConfigure(ctx.member)) return no(ctx);
+    const scope = ctx.str('scope') || 'channel';
+    const channel = ctx.channel?.('channel') || ctx.guild.channels.cache.get(ctx.str('channel')) || ctx.raw?.channel;
+    const me = ctx.guild.members.me || (await ctx.guild.members.fetchMe().catch(() => null));
+    if (!me?.permissions.has(PermissionFlagsBits.ManageChannels) && !me?.permissions.has(PermissionFlagsBits.ManageRoles)) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Missing Permissions`, box('Permission Error', ['Rize needs Manage Channels or Manage Roles permission to execute lockdown.']))],
+      });
+    }
+
+    if (scope === 'all') {
+      let locked = 0;
+      const textChannels = ctx.guild.channels.cache.filter((c) => c.isTextBased() && !c.isThread());
+      for (const ch of textChannels.values()) {
+        try {
+          await ch.permissionOverwrites.edit(ctx.guild.roles.everyone.id, {
+            SendMessages: false,
+            CreatePublicThreads: false,
+            CreatePrivateThreads: false,
+            SendMessagesInThreads: false,
+          }, { reason: `Rize lockdown all by ${ctx.member.user.tag}` });
+          locked++;
+        } catch (_) {}
+      }
+      log(ctx.guild, 'lockdown activated', `${ctx.member} locked all channels (${locked} text channels).`);
+      return ctx.reply({
+        embeds: [
+          embed(
+            `${EMOJI_WARN} Server Lockdown Active`,
+            box('Lockdown Status', [
+              `• **Scope:** All Text Channels (${locked} channels)`,
+              `• **Status:** Send Messages disabled for @everyone`,
+              `• **Moderator:** ${ctx.member} (\`${ctx.member.id}\`)`,
+              '',
+              'Run `/unlock scope:all` to restore normal messaging.',
+            ])
+          ),
+        ],
+      });
+    }
+
+    if (!channel || !channel.isTextBased?.()) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Channel Not Found`, box('Error', ['Please specify a valid text channel.']))],
+      });
+    }
+
+    try {
+      await channel.permissionOverwrites.edit(ctx.guild.roles.everyone.id, {
+        SendMessages: false,
+        CreatePublicThreads: false,
+        CreatePrivateThreads: false,
+        SendMessagesInThreads: false,
+      }, { reason: `Rize lockdown by ${ctx.member.user.tag}` });
+    } catch (err) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Lockdown Failed`, box('Error', [err.message]))],
+      });
+    }
+
+    if (channel.id !== ctx.raw?.channelId) {
+      channel.send({
+        embeds: [
+          embed(
+            `${EMOJI_WARN} Channel Locked`,
+            box('Emergency Notice', [
+              'This channel has been locked down by server moderation.',
+              'Messaging is temporarily disabled.',
+            ])
+          ),
+        ],
+      }).catch(() => {});
+    }
+
+    log(ctx.guild, 'channel lockdown', `${ctx.member} locked down ${channel}`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_WARN} Channel Locked Down`,
+          box('Lockdown Status', [
+            `• **Channel:** ${channel}`,
+            `• **Status:** Send Messages disabled for @everyone`,
+            `• **Moderator:** ${ctx.member}`,
+            '',
+            'Run `/unlock` to restore messaging.',
+          ])
+        ),
+      ],
+    });
+  },
+
+  async unlock(ctx) {
+    if (!canConfigure(ctx.member)) return no(ctx);
+    const scope = ctx.str('scope') || 'channel';
+    const channel = ctx.channel?.('channel') || ctx.guild.channels.cache.get(ctx.str('channel')) || ctx.raw?.channel;
+    const me = ctx.guild.members.me || (await ctx.guild.members.fetchMe().catch(() => null));
+    if (!me?.permissions.has(PermissionFlagsBits.ManageChannels) && !me?.permissions.has(PermissionFlagsBits.ManageRoles)) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Missing Permissions`, box('Permission Error', ['Rize needs Manage Channels or Manage Roles permission to unlock.']))],
+      });
+    }
+
+    if (scope === 'all') {
+      let unlocked = 0;
+      const textChannels = ctx.guild.channels.cache.filter((c) => c.isTextBased() && !c.isThread());
+      for (const ch of textChannels.values()) {
+        try {
+          await ch.permissionOverwrites.edit(ctx.guild.roles.everyone.id, {
+            SendMessages: null,
+            CreatePublicThreads: null,
+            CreatePrivateThreads: null,
+            SendMessagesInThreads: null,
+          }, { reason: `Rize unlock all by ${ctx.member.user.tag}` });
+          unlocked++;
+        } catch (_) {}
+      }
+      log(ctx.guild, 'channels unlocked', `${ctx.member} unlocked all channels (${unlocked} channels).`);
+      return ctx.reply({
+        embeds: [
+          embed(
+            `${EMOJI_ON} Server Unlocked`,
+            box('Unlock Status', [
+              `• **Scope:** All Text Channels (${unlocked} channels)`,
+              `• **Status:** Normal permissions restored for @everyone`,
+              `• **Moderator:** ${ctx.member}`,
+            ])
+          ),
+        ],
+      });
+    }
+
+    if (!channel || !channel.isTextBased?.()) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Channel Not Found`, box('Error', ['Please specify a valid text channel.']))],
+      });
+    }
+
+    try {
+      await channel.permissionOverwrites.edit(ctx.guild.roles.everyone.id, {
+        SendMessages: null,
+        CreatePublicThreads: null,
+        CreatePrivateThreads: null,
+        SendMessagesInThreads: null,
+      }, { reason: `Rize unlock by ${ctx.member.user.tag}` });
+    } catch (err) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Unlock Failed`, box('Error', [err.message]))],
+      });
+    }
+
+    if (channel.id !== ctx.raw?.channelId) {
+      channel.send({
+        embeds: [
+          embed(
+            `${EMOJI_ON} Channel Unlocked`,
+            box('Notice', [
+              'This channel has been unlocked. Normal messaging has resumed.',
+            ])
+          ),
+        ],
+      }).catch(() => {});
+    }
+
+    log(ctx.guild, 'channel unlocked', `${ctx.member} unlocked ${channel}`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_ON} Channel Unlocked`,
+          box('Unlock Status', [
+            `• **Channel:** ${channel}`,
+            `• **Status:** Normal messaging restored for @everyone`,
+            `• **Moderator:** ${ctx.member}`,
+          ])
+        ),
+      ],
+    });
+  },
+
+  async panic(ctx) {
+    if (!canConfigure(ctx.member)) return no(ctx);
+    const action = ctx.str('action') || 'status';
+    const cfg = store.guild(ctx.guild.id);
+
+    if (action === 'status') {
+      const st = cfg.panic;
+      return ctx.reply({
+        embeds: [
+          embed(
+            `${EMOJI_SHIELD} Emergency Panic Status`,
+            box('Panic Mode Info', [
+              `• **Current Status:** ${st ? `${EMOJI_WARN} ACTIVE` : `${EMOJI_OFF} Standby (Off)`}`,
+              `• **When Active:** All text channels locked & all new member joins kicked instantly`,
+              '',
+              'Toggle using `/panic action:on` or `/panic action:off`',
+            ])
+          ),
+        ],
+      });
+    }
+
+    const turnOn = action === 'on';
+    cfg.panic = turnOn;
+    store.save();
+
+    if (turnOn) {
+      let locked = 0;
+      const textChannels = ctx.guild.channels.cache.filter((c) => c.isTextBased() && !c.isThread());
+      for (const ch of textChannels.values()) {
+        try {
+          await ch.permissionOverwrites.edit(ctx.guild.roles.everyone.id, {
+            SendMessages: false,
+            CreatePublicThreads: false,
+            CreatePrivateThreads: false,
+            SendMessagesInThreads: false,
+          }, { reason: `Rize panic mode on by ${ctx.member.user.tag}` });
+          locked++;
+        } catch (_) {}
+      }
+      log(ctx.guild, 'panic mode activated', `${ctx.member} activated emergency panic mode. Locked ${locked} channels.`);
+      return ctx.reply({
+        embeds: [
+          embed(
+            `${EMOJI_WARN} Emergency Panic Mode Active`,
+            box('Alert', [
+              '• **Status:** PANIC ACTIVATED',
+              `• **Channels:** Locked down ${locked} text channels`,
+              '• **Join Defense:** All new member joins will be auto-kicked immediately',
+              `• **Moderator:** ${ctx.member}`,
+              '',
+              'Run `/panic action:off` once the raid is neutralized.',
+            ])
+          ),
+        ],
+      });
+    } else {
+      let unlocked = 0;
+      const textChannels = ctx.guild.channels.cache.filter((c) => c.isTextBased() && !c.isThread());
+      for (const ch of textChannels.values()) {
+        try {
+          await ch.permissionOverwrites.edit(ctx.guild.roles.everyone.id, {
+            SendMessages: null,
+            CreatePublicThreads: null,
+            CreatePrivateThreads: null,
+            SendMessagesInThreads: null,
+          }, { reason: `Rize panic mode off by ${ctx.member.user.tag}` });
+          unlocked++;
+        } catch (_) {}
+      }
+      log(ctx.guild, 'panic mode deactivated', `${ctx.member} deactivated emergency panic mode.`);
+      return ctx.reply({
+        embeds: [
+          embed(
+            `${EMOJI_ON} Emergency Panic Deactivated`,
+            box('Status Restored', [
+              '• **Status:** Normal operation resumed',
+              `• **Channels:** Unlocked ${unlocked} channels`,
+              '• **Join Defense:** Standard screening active',
+              `• **Moderator:** ${ctx.member}`,
+            ])
+          ),
+        ],
+      });
+    }
+  },
+
+  async slowmode(ctx) {
+    if (!canConfigure(ctx.member)) return no(ctx);
+    const seconds = ctx.int?.('seconds') ?? parseInt(ctx.str('seconds'), 10);
+    const channel = ctx.channel?.('channel') || ctx.guild.channels.cache.get(ctx.str('channel')) || ctx.raw?.channel;
+
+    if (isNaN(seconds) || seconds < 0 || seconds > 21600) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Invalid Duration`, box('Error', ['Seconds must be a number between 0 and 21600 (6 hours).']))],
+      });
+    }
+
+    if (!channel || !channel.setRateLimitPerUser) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Channel Not Found`, box('Error', ['Please specify a valid text channel.']))],
+      });
+    }
+
+    try {
+      await channel.setRateLimitPerUser(seconds, `Rize slowmode set by ${ctx.member.user.tag}`);
+    } catch (err) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Slowmode Failed`, box('Error', [err.message]))],
+      });
+    }
+
+    log(ctx.guild, 'slowmode updated', `${ctx.member} set slowmode in ${channel} to ${seconds}s`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_GEAR} Slowmode Configured`,
+          box('Slowmode Details', [
+            `• **Channel:** ${channel}`,
+            `• **Cooldown:** ${seconds === 0 ? 'Disabled (0s)' : `${seconds} second(s) per message`}`,
+            `• **Moderator:** ${ctx.member}`,
+          ])
+        ),
+      ],
+    });
+  },
+
+  async strip(ctx) {
+    const targetUser = ctx.user('user');
+    const reason = ctx.str('reason') || 'Compromised account role strip';
+    const targetMember = targetUser ? await ctx.guild.members.fetch(targetUser.id).catch(() => null) : null;
+
+    if (!targetMember) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Member Not Found`, box('Error', ['Could not locate that member in this server.']))],
+      });
+    }
+
+    if (!canPunish(ctx.member, targetMember)) {
+      return no(ctx, 'You cannot strip roles from a member who outranks you or the bot.');
+    }
+
+    const me = ctx.guild.members.me || (await ctx.guild.members.fetchMe().catch(() => null));
+    if (!me?.permissions.has(PermissionFlagsBits.ManageRoles)) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Missing Permissions`, box('Error', ['Rize requires Manage Roles permission to strip roles.']))],
+      });
+    }
+
+    const rolesToRemove = targetMember.roles.cache.filter(
+      (r) => r.id !== ctx.guild.roles.everyone.id && !r.managed && r.position < me.roles.highest.position
+    );
+
+    if (rolesToRemove.size === 0) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} No Roles Strippable`, box('Notice', ['That member has no removable roles lower than Rize.']))],
+      });
+    }
+
+    try {
+      await targetMember.roles.remove(rolesToRemove, `Rize strip: ${reason} (by ${ctx.member.user.tag})`);
+    } catch (err) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Strip Failed`, box('Error', [err.message]))],
+      });
+    }
+
+    log(ctx.guild, 'roles stripped', `${ctx.member} stripped ${rolesToRemove.size} roles from ${targetMember} (\`${targetMember.id}\`): ${reason}`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_WARN} Member Roles Stripped`,
+          box('Sanction Details', [
+            `• **Target:** ${targetMember} (\`${targetMember.id}\`)`,
+            `• **Roles Removed:** ${rolesToRemove.size} role(s)`,
+            `• **Reason:** ${reason}`,
+            `• **Moderator:** ${ctx.member}`,
+          ])
+        ),
+      ],
+    });
+  },
+
+  async announcement(ctx) {
+    if (!canConfigure(ctx.member)) return no(ctx);
+    const messageText = ctx.str('message');
+    const titleText = ctx.str('title') || 'Server Announcement';
+    const targetChannel = ctx.channel?.('channel') || ctx.guild.channels.cache.get(ctx.str('channel')) || ctx.raw?.channel;
+
+    if (!messageText || messageText.trim().length === 0) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Missing Content`, box('Error', ['Please provide the message text for the announcement.']))],
+      });
+    }
+
+    if (!targetChannel || !targetChannel.isTextBased?.()) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Channel Not Found`, box('Error', ['Please specify a valid text channel for the announcement.']))],
+      });
+    }
+
+    const me = ctx.guild.members.me || (await ctx.guild.members.fetchMe().catch(() => null));
+    if (!targetChannel.permissionsFor(me)?.has(PermissionFlagsBits.SendMessages) || !targetChannel.permissionsFor(me)?.has(PermissionFlagsBits.EmbedLinks)) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Missing Permissions`, box('Error', [`Rize cannot send embeds in ${targetChannel}.`]))],
+      });
+    }
+
+    const ancEmbed = new EmbedBuilder()
+      .setColor(RED)
+      .setTitle(`${EMOJI_ANNOUNCEMENT} ${titleText}`)
+      .setDescription(box('Official Broadcast', messageText.split('\n')))
+      .setFooter({ text: `RizeSec • Broadcast by ${ctx.member.user.tag}` })
+      .setTimestamp();
+
+    try {
+      await targetChannel.send({ embeds: [ancEmbed] });
+    } catch (err) {
+      return ctx.reply({
+        embeds: [embed(`${EMOJI_OFF} Broadcast Failed`, box('Error', [err.message]))],
+      });
+    }
+
+    log(ctx.guild, 'announcement posted', `${ctx.member} posted announcement to ${targetChannel}: "${titleText}"`);
+    return ctx.reply({
+      embeds: [
+        embed(
+          `${EMOJI_ANNOUNCEMENT} Announcement Broadcasted`,
+          box('Delivery Status', [
+            `• **Channel:** ${targetChannel}`,
+            `• **Title:** ${titleText}`,
+            `• **Sender:** ${ctx.member}`,
+          ])
+        ),
+      ],
+    });
+  },
+
+  async anc(ctx) {
+    return run.announcement(ctx);
   },
 
   async automod(ctx) {
@@ -627,28 +1213,30 @@ const run = {
       const me = ctx.guild.members.me || (await ctx.guild.members.fetchMe().catch(() => null));
       if (!me?.permissions.has(PermissionFlagsBits.ManageGuild)) {
         return ctx.reply({
-          embeds: [embed(`${EMOJI_OFF} Missing Permissions`, 'Rize needs **Manage Server** permission to create native AutoMod rules.')],
+          embeds: [embed(`${EMOJI_OFF} Missing Permissions`, box('Permission Error', ['Rize needs Manage Server permission to create native AutoMod rules.']))],
         });
       }
 
       const logChan = ctx.guild.channels.cache.find((c) => c.name === 'rize-logs');
       const res = await automod.setupGuildAutoMod(ctx.guild, logChan?.id);
       if (!res.ok) {
-        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Setup Failed`, res.error || 'Failed to setup AutoMod rules.')] });
+        return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Setup Failed`, box('Error', [res.error || 'Failed to setup AutoMod rules.']))] });
       }
 
       const desc = [
-        `### ${EMOJI_SHIELD} Native Discord AutoMod Deployed`,
-        `• **New Rules Created:** ${res.created}`,
-        `• **Active Rules:** ${res.existing}`,
-        `• **Server AutoMod Total:** ${res.total} / 9 rules active`,
+        box('Native Discord AutoMod Deployed', [
+          `• **New Rules Created:** ${res.created}`,
+          `• **Active Rules:** ${res.existing}`,
+          `• **Server AutoMod Total:** ${res.total} / 9 rules active`,
+        ]),
         '',
-        `### ${EMOJI_GEAR} Active Filters`,
-        '• Discord Invites & Phishing Links',
-        '• Malware & Dangerous File Formats',
-        '• Known IP Logger Domains & Webhook Leaks',
-        '• Raid Trigger Phrases & Mass Mention Spams',
-        '• Suspicious Spam & Common Slurs / Profanity',
+        box('Active Filter Highlights', [
+          '• Discord Invites & Phishing Links',
+          '• Malware & Dangerous File Formats',
+          '• Known IP Logger Domains & Webhook Leaks',
+          '• Raid Trigger Phrases & Mass Mention Spams',
+          '• Suspicious Spam & Common Slurs / Profanity',
+        ]),
         '',
         '*AutoMod rules run at Discord edge and block bad messages before they appear.*'
       ].join('\n');
@@ -662,16 +1250,23 @@ const run = {
       const needed = Math.max(0, 100 - res.grandTotal);
       const serversNeeded = Math.ceil(needed / 9);
 
-      const statusText = res.qualified
-        ? `• **Status:** ${EMOJI_ON} **100+ Rules Active! (Qualified)**\n• Discord will automatically display the **Uses AutoMod** badge on Rize profile within 24 hours.`
-        : `• **Status:** ${EMOJI_OFF} In Progress (${res.grandTotal}/100 rules active)\n• Need **${needed} more rules** (~${serversNeeded} more servers).\n• Invite Rize to ${serversNeeded} more test servers with Manage Server, then run \`/automod badge\` again.`;
+      const statusLines = res.qualified
+        ? [
+            `• **Status:** ${EMOJI_ON} **100+ Rules Active! (Qualified)**`,
+            '• Discord will automatically display the **Uses AutoMod** badge on Rize profile within 24 hours.',
+          ]
+        : [
+            `• **Status:** ${EMOJI_OFF} In Progress (${res.grandTotal}/100 rules active)`,
+            `• Need **${needed} more rules** (~${serversNeeded} more servers).`,
+            `• Invite Rize to ${serversNeeded} more test servers with Manage Server, then run \`/automod badge\` again.`,
+          ];
 
       const desc = [
-        `### ${EMOJI_SHIELD} Uses AutoMod Badge Sync`,
-        `• **Total Rules Created:** ${res.grandTotal} / 100`,
-        `• **Configured Servers:** ${res.totalServersConfigured}`,
-        '',
-        statusText,
+        box('Uses AutoMod Badge Sync', [
+          `• **Total Rules Created:** ${res.grandTotal} / 100`,
+          `• **Configured Servers:** ${res.totalServersConfigured}`,
+          ...statusLines,
+        ]),
         '',
         '[Add Rize to Server](https://discord.com/oauth2/authorize?client_id=1574970846311620608&permissions=8&scope=bot%20applications.commands)'
       ].join('\n');
@@ -682,16 +1277,15 @@ const run = {
     // Default: status
     const st = await automod.getGuildAutoModStatus(ctx.guild);
     if (!st.ok) {
-      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} AutoMod Status`, st.error || 'Failed to fetch status.')] });
+      return ctx.reply({ embeds: [embed(`${EMOJI_OFF} AutoMod Status`, box('Error', [st.error || 'Failed to fetch status.']))] });
     }
 
     const rizeLines = st.rizeRules.length
-      ? st.rizeRules.map((r) => `• \`${r.name}\` — ${r.enabled ? EMOJI_ON : EMOJI_OFF}`).join('\n')
-      : '• No Rize AutoMod rules created in this server yet. Run `/automod setup` to deploy.';
+      ? st.rizeRules.map((r) => `• \`${r.name}\` — ${r.enabled ? EMOJI_ON : EMOJI_OFF}`)
+      : ['• No Rize AutoMod rules created in this server yet. Run `/automod setup` to deploy.'];
 
     const desc = [
-      `### ${EMOJI_SHIELD} Server AutoMod Rules (${st.totalRules} total)`,
-      rizeLines,
+      box(`Server AutoMod Rules (${st.totalRules} total)`, rizeLines),
       '',
       '*Run `/automod setup` to deploy all 9 recommended rules in this server.*'
     ].join('\n');
@@ -709,94 +1303,75 @@ const run = {
       : `${autoInfo.totalRules}/100 rules across ${autoInfo.serversWithRules} servers • Run \`/automod badge\` to deploy`;
 
     const desc = [
-      `### ${EMOJI_SHIELD} Bot Information`,
-      `• **Servers:** Active in ${guildCount} server(s)`,
-      `• **Commands:** ${slashCount} slash commands available`,
+      box('Bot Overview', [
+        `• **Servers:** Active in ${guildCount} server(s)`,
+        `• **Slash Commands:** ${slashCount} commands registered`,
+      ]),
       '',
-      `### ${EMOJI_GEAR} Discord Badges & Verification`,
-      `• **Uses AutoMod Badge:** ${autoBadgeStatus}`,
-      '• **Slash Commands (/):** Active and registered globally.',
-      '• **Bot Verification:** Submitted in the Discord Developer Portal once in 75+ servers.',
-      '• **Active Developer Badge:** Discontinued by Discord.',
-      '• **Bot Directories:** Listed directories grant their own badges independently.',
+      box('Discord Badges & Verification', [
+        `• **Uses AutoMod Badge:** ${autoBadgeStatus}`,
+        '• **Slash Commands (/):** Active and registered globally.',
+        '• **Bot Verification:** Submitted in the Discord Developer Portal once in 75+ servers.',
+        '• **Active Developer Badge:** Discontinued by Discord.',
+        '• **Bot Directories:** Listed directories grant their own badges independently.',
+      ]),
       '',
       '*Run `/automod badge` or `npm run automod:badge` to reach 100 rules for the AutoMod badge.*'
     ].join('\n');
-    return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Rize Bot Status & Badges`, desc).setThumbnail(GIF)] });
+
+    return ctx.reply({ embeds: [embed(`${EMOJI_SHIELD} Rize Bot Status & Badges`, desc)] });
   },
 };
 
-// /commands alias for /help
-run.commands = run.help;
+async function runUserContext(ctx) {
+  const target = ctx.user;
+  const member = ctx.targetMember;
+  const violations = tracker.violations(ctx.guild.id, target.id);
+  const activeX = isX(ctx.guild.id, target.id);
 
-async function manual(ctx, type) {
-  const u = ctx.user('user');
-  const m = u && (await ctx.guild.members.fetch(u.id).catch(() => null));
-  if (!m) return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Member Not Found`, 'Target member could not be found in this server.')] });
-  const perm = {
-    kick: PermissionFlagsBits.KickMembers,
-    ban: PermissionFlagsBits.BanMembers,
-    xtimeout: PermissionFlagsBits.ModerateMembers
-  }[type];
-  if (!ctx.member.permissions.has(perm) && !canConfigure(ctx.member)) return no(ctx);
-  if (!canPunish(ctx.member, m)) return no(ctx, 'Your role and Rize must both be placed higher than the target member.');
-  const reason = ctx.str('reason') || 'No reason provided';
-  try {
-    if (type === 'kick') await m.kick(reason);
-    else if (type === 'ban') await m.ban({ reason });
-    else await xtimeout(m, reason);
-  } catch (e) {
-    return ctx.reply({ embeds: [embed(`${EMOJI_OFF} Action Failed`, e.message)] });
-  }
-  log(ctx.guild, `manual ${type}`, `${ctx.member} performed ${type} on ${m}\n**Reason:** ${reason}`);
-  const actionName = type === 'xtimeout' ? 'X-Timeout' : type.toUpperCase();
+  const desc = box('Security Inspection', [
+    `• **User:** ${target} (\`${target.id}\`)`,
+    `• **Account Type:** ${target.bot ? 'Bot' : 'Member'}`,
+    `• **Highest Role:** ${member ? member.roles.highest : 'None'}`,
+    `• **Created:** <t:${Math.floor(target.createdTimestamp / 1000)}:R>`,
+    `• **Joined:** ${member ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>` : 'Not in server'}`,
+    `• **X-Timeout:** ${activeX ? 'Active (5-hour timeout)' : 'None'}`,
+    `• **Violations:** ${violations.length}`,
+  ]);
+
   return ctx.reply({
     embeds: [
-      embed(
-        `${EMOJI_RAID} ${actionName} Applied`,
-        `**User:** ${m.user.tag} (${m})\n**Moderator:** ${ctx.member}\n**Reason:** ${reason}${type === 'xtimeout' ? '\n\n*Applied 5-hour timeout, disconnected voice, and deleted active threads.*' : ''}`
-      )
-    ]
-  });
-}
-
-async function runUserContext(i) {
-  const target = i.targetUser;
-  const member = await i.guild.members.fetch(target.id).catch(() => null);
-  const violations = tracker.violations(i.guild.id, target.id);
-  const active = isX(i.guild.id, target.id);
-  const desc = [
-    `**User:** ${target} (\`${target.id}\`)`,
-    `**Role rank:** ${member ? member.roles.highest : 'Not in server'}`,
-    `**Violations:** ${violations.length}`,
-    `**X-Timeout:** ${active ? 'Active' : 'None'}`
-  ].join('\n');
-  return i.reply({
-    embeds: [
-      embed(`${EMOJI_STATS} Security Check: ${target.username}`, desc)
-        .setThumbnail(target.displayAvatarURL({ size: 128 }))
+      embed(`${EMOJI_STATS} Security Check: ${target.username}`, desc),
     ],
-    ephemeral: true
+    ephemeral: true,
   });
 }
 
-async function runMessageContext(i) {
-  const msg = i.targetMessage;
-  const content = msg.content || '';
-  const links = /https?:\/\/\S+/i.test(content);
-  const mentions = msg.mentions.users.size;
-  const zalgo = /[\u0300-\u036f\u0489]{3,}/i.test(content);
-  const desc = [
-    `**Author:** ${msg.author}`,
-    `**Channel:** <#${msg.channelId}>`,
-    `**Links detected:** ${links ? `${EMOJI_OFF} Yes` : `${EMOJI_ON} None`}`,
-    `**Mentions:** ${mentions}`,
-    `**Zalgo characters:** ${zalgo ? `${EMOJI_OFF} Detected` : `${EMOJI_ON} None`}`,
-    `**Length:** ${content.length} characters`
-  ].join('\n');
-  return i.reply({
-    embeds: [embed(`${EMOJI_SHIELD} Message Scan`, desc)],
-    ephemeral: true
+async function runMessageContext(ctx) {
+  const target = ctx.targetMessage;
+  const author = target.author;
+  const content = target.content || '';
+  const hasLink = /https?:\/\/\S+/i.test(content);
+  const hasInvite = /(discord\.(gg|io|me|li)|discord(app)?\.com\/invite|dsc\.gg)\/[\w-]+/i.test(content);
+  const capsRatio = content.length > 8 ? (content.replace(/[^A-Z]/g, '').length / content.length) : 0;
+
+  const desc = box('Content Inspection', [
+    `• **Author:** ${author} (\`${author.id}\`)`,
+    `• **Channel:** <#${target.channelId}>`,
+    `• **Length:** ${content.length} characters`,
+    `• **Contains Link:** ${hasLink ? `${EMOJI_ON} Yes` : `${EMOJI_OFF} No`}`,
+    `• **Contains Discord Invite:** ${hasInvite ? `${EMOJI_ON} Yes` : `${EMOJI_OFF} No`}`,
+    `• **Uppercase Ratio:** ${Math.round(capsRatio * 100)}%`,
+    '',
+    `• **Message Snippet:**`,
+    `> ${content.slice(0, 200).replace(/\n/g, ' ') || '*No text content*'}`,
+  ]);
+
+  return ctx.reply({
+    embeds: [
+      embed(`${EMOJI_SHIELD} Message Security Scan`, desc),
+    ],
+    ephemeral: true,
   });
 }
 
@@ -814,6 +1389,8 @@ function fromSlash(i) {
     str: (n) => o.getString(n),
     user: (n) => o.getUser(n),
     role: (n) => o.getRole(n),
+    channel: (n) => o.getChannel(n),
+    int: (n) => o.getInteger(n),
     sub: () => o.getSubcommand(false),
     group: () => o.getSubcommandGroup(false),
   };
@@ -822,11 +1399,22 @@ function fromSlash(i) {
 function fromMessage(msg, name, args) {
   const users = [...msg.mentions.users.values()];
   const roles = [...msg.mentions.roles.values()];
+  const channels = [...msg.mentions.channels.values()];
   const named = {};
   if (name === 'prefix') named.new = args[1];
   if (name === 'anti') [named.module, named.state] = args;
   if (name === 'punishment') [named.module, named.type] = args;
   if (['kick', 'ban', 'xtimeout'].includes(name)) named.reason = args.slice(1).join(' ') || null;
+  if (name === 'lockdown' || name === 'unlock') {
+    if (args[0] === 'all') named.scope = 'all';
+    else named.scope = 'channel';
+  }
+  if (name === 'panic') named.action = args[0] || 'status';
+  if (name === 'slowmode') named.seconds = parseInt(args[0], 10);
+  if (name === 'strip') named.reason = args.slice(1).join(' ') || null;
+  if (name === 'announcement' || name === 'anc') {
+    named.message = args.join(' ');
+  }
   const isWl = name === 'whitelist';
   return {
     raw: msg,
@@ -836,6 +1424,8 @@ function fromMessage(msg, name, args) {
     str: (n) => named[n] ?? null,
     user: () => users[0] || null,
     role: () => roles[0] || null,
+    channel: () => channels[0] || null,
+    int: (n) => typeof named[n] === 'number' ? named[n] : (parseInt(args[0], 10) || null),
     sub: () => (isWl ? (args[0] === 'list' ? 'list' : args[1]) : args[0]),
     group: () => (isWl && args[0] !== 'list' ? args[0] : null),
   };

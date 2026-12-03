@@ -92,6 +92,6 @@ Server 01 — 0423 Online Members / 1,204 Total Members
 
 ## Emojis and stickers
 
-`/help` prefixes every line with `<:rize:1574973435950538943>`. Upload that emoji to a server Rize is in (or as an application emoji) so it renders.
+`/help` prefixes every line with `<:rize:1577855587277078650>`. Upload that emoji to a server Rize is in (or as an application emoji) so it renders.
 
 Stickers can't go inline in embeds, so on/off markers use the sticker ids `1574987768696799352` (on) and `1574987772417282228` (off) as emoji-style references. Upload matching application emojis with those ids' art if you want them to render as images.

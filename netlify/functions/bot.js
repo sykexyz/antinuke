@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ID = '1574970846311620608';
-const EMOJI = '<:rize:1574973435950538943>';
+const EMOJI = '<:rize:1577855587277078650>';
 const RED = 0xb3001b;
 
 // Load command definitions

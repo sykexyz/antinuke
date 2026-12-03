@@ -79,7 +79,7 @@ Make sure these settings are configured at [discord.com/developers/applications/
 ---
 
 ## 4. Key Commands
-- `/help` — Full command list with custom emoji prefix (`<:rize:1574973435950538943>`).
+- `/help` — Full command list with custom emoji prefix (`<:rize:1577855587277078650>`).
 - `/anti <module> <on|off>` — Toggle any of the 13 protection modules.
 - `/punishment <module> <kick|ban|xtimeout>` — Configure enforcement action.
 - `/antinuke stats` — Protection status display showing active/inactive sticker states.
